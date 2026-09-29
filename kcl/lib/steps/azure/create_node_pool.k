@@ -69,7 +69,8 @@ CreateNodePool = lambda \
     subscription: str, \
     pool: NodePool, \
     noWait: bool = False, \
-    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION, \
+    condition: str = Undefined \
     -> steps.Step {
     flagDecision = [
         "--node-taints ${pool.taintPrefix}=true:NoSchedule" if pool.taintPrefix else "",
@@ -98,7 +99,7 @@ create_node_pool \\
   --mode User \\
   ${flags}
 """
-    AzCli("Create node pool ${pool.name}", script, serviceConnection = serviceConnection)
+    AzCli("Create node pool ${pool.name}", script, condition = condition, serviceConnection = serviceConnection)
 }
 
 # CreateNodePoolsFromPipelineParameter splits a pipeline-provided node count
