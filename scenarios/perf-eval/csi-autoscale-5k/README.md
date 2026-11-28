@@ -180,7 +180,7 @@ scale before relying on a full-size run. Sequential execution has no recovery.
 
 ## Schedule and execution budgets
 
-The benchmark is scheduled on `main` every Friday at **18:00 IST / 12:30 UTC**,
+The benchmark is scheduled on `main` every Wednesday and Saturday at **18:00 IST / 12:30 UTC**,
 even without code changes. Manual runs are also supported.
 
 | Budget | Current setting |

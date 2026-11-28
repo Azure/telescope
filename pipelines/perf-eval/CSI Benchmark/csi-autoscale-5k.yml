@@ -4,8 +4,8 @@ pool:
   name: 'AKS-Telescope-Airlock'
 
 schedules:
-  - cron: "30 12 * * 5"
-    displayName: "6:00 PM IST on Fridays"
+  - cron: "30 12 * * 3,6"
+    displayName: "6:00 PM IST on Wednesdays and Saturdays"
     branches:
       include:
         - main
