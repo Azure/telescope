@@ -75,6 +75,16 @@ aks_config_list = [
         vm_size              = "Standard_D2_v5"
         max_pods             = 30
         node_labels          = { "cas" = "dedicated" }
+      },
+      {
+        name                 = "csipool6"
+        node_count           = 0
+        min_count            = 0
+        max_count            = 1000
+        auto_scaling_enabled = true
+        vm_size              = "Standard_D2_v5"
+        max_pods             = 30
+        node_labels          = { "cas" = "dedicated" }
       }
     ]
     kubernetes_version = "1.36"

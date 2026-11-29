@@ -32,14 +32,14 @@ AKS documents a [5,000-node maximum across all pools](https://learn.microsoft.co
 including system nodes. The target reaches that limit and leaves **no node-count
 headroom for upgrade surge or temporary extra nodes**.
 
-All five workload pools currently retain `max_count=1000`. Their combined
-ceiling is **5,000 workload nodes**, or **5,005 including the system pool**,
+All six workload pools currently retain `max_count=1000`. Their combined
+ceiling is **6,000 workload nodes**, or **6,005 including the system pool**,
 which exceeds the documented cluster limit. These pool settings do not enforce
 a safe cluster-wide maximum or guarantee that autoscaling stops at the target.
 The runner fails if it observes more than 4,995 workload nodes.
 
 To enforce a combined workload ceiling of 4,995, reduce the sum of the pool
-maximums by five, for example by setting `csipool5.max_count=995`. That reduction
+maximums by 1,005 across the six pools. That reduction
 is **not applied in the current configuration**. Do not perform surge upgrades
 at the full target; use a lower target and appropriate pool caps if headroom
 is needed. Additional VM quota or IP addresses do not raise the AKS node limit.
@@ -56,11 +56,16 @@ The [Terraform input](terraform-inputs/azure.tfvars) defines:
 | `csipool3` | `Standard_D2ds_v5` | 0 / 0 | 1,000 | Enabled |
 | `csipool4` | `Standard_D2_v5` | 0 / 0 | 1,000 | Enabled |
 | `csipool5` | `Standard_D2_v5` | 0 / 0 | 1,000 | Enabled |
+| `csipool6` | `Standard_D2_v5` | 0 / 0 | 1,000 | Enabled |
 
 Workload VMs have 2 vCPUs and 8 GiB of memory. All workload pools use
 `cas=dedicated`, `max_pods=30`, and no pinned availability zones. The pod-count
 limit is **not** a four-disk scheduling cap. Node OS disk capacity is not
 explicitly set by this scenario.
+
+Three workload pools use each SKU. Equal pool counts do not enforce an equal
+node split: the autoscaler chooses pool sizes based on scheduling and capacity.
+The workload-node target remains 4,995 across all six pools.
 
 The [disk workload](../../../modules/python/clusterloader2/autoscale/config/disk_statefulset.yaml)
 uses a parallel StatefulSet with one `ReadWriteOnce` PVC per pod and requests
@@ -204,8 +209,8 @@ Provisioning, recovery, validation, and cleanup all consume time.
 - **Compute:** 4,995 two-vCPU workload nodes require 9,990 vCPUs; the five
   eight-vCPU system nodes add 40, for **10,030 regional vCPUs** at the target.
   The DDSv5/Dv5 split depends on final pool sizes. Family ceilings are
-  **6,040 DDSv5 vCPUs** including the system pool, and **4,000 Dv5 vCPUs**.
-  Those simultaneous ceilings correspond to the unsupported 5,005-node pool
+  **6,040 DDSv5 vCPUs** including the system pool, and **6,000 Dv5 vCPUs**.
+  Those simultaneous ceilings correspond to the unsupported 6,005-node pool
   maximum, not the benchmark target. Check current regional/family quotas,
   SKU restrictions, physical capacity, and cost approval before each run.
   Quota is not a capacity reservation.
