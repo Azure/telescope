@@ -1,7 +1,6 @@
 import base64
 from functools import partial
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
@@ -67,9 +66,6 @@ done
 echo "Report collection timed out" >&2
 exit 124
 '''
-    node_selector = {"kubernetes.io/os": "linux"}
-    if os.environ.get("SCENARIO_NAME") == "nap" and "--provider=aks" in arguments:
-        node_selector["kubernetes.azure.com/mode"] = "system"
     resources = [
         {
             "apiVersion": "v1",
@@ -120,7 +116,20 @@ exit 124
                     "spec": {
                         "serviceAccountName": name,
                         "restartPolicy": "Never",
-                        "nodeSelector": node_selector,
+                        "nodeSelector": {"kubernetes.io/os": "linux"},
+                        "affinity": {
+                            "nodeAffinity": {
+                                "requiredDuringSchedulingIgnoredDuringExecution": {
+                                    "nodeSelectorTerms": [{
+                                        "matchExpressions": [{
+                                            "key": "karpenter.sh/nodepool",
+                                            "operator": "NotIn",
+                                            "values": ["spot"],
+                                        }],
+                                    }],
+                                },
+                            },
+                        },
                         "containers": [{
                             "name": "cl2",
                             "image": image,
