@@ -123,8 +123,7 @@ exit 124
                                     "nodeSelectorTerms": [{
                                         "matchExpressions": [{
                                             "key": "karpenter.sh/nodepool",
-                                            "operator": "NotIn",
-                                            "values": ["spot"],
+                                            "operator": "DoesNotExist",
                                         }],
                                     }],
                                 },
