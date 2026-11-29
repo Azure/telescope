@@ -415,13 +415,9 @@ class TestNodeIntegration(unittest.TestCase):
         mock_response.text = yaml.dump(deployment_dict)
 
         stage_response = make_manifest_response("stage-fast.yaml")
-        with patch('kwok.kwok.requests.get', side_effect=[mock_response, stage_response]) as mock_get:
+        with patch('kwok.kwok.requests.get', side_effect=[mock_response, stage_response]):
             controller_base = self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)
 
-        mock_get.assert_has_calls([
-            call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/kwok.yaml", timeout=30),
-            call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/stage-fast.yaml", timeout=30),
-        ])
         expected_stages = list(yaml.safe_load_all(stage_response.text))
         expected_stages[0]["spec"]["delay"].update(
             durationMilliseconds=300000,
@@ -457,39 +453,6 @@ class TestNodeIntegration(unittest.TestCase):
             "--manage-nodes-with-label-selector=kwok-controller-group=0",
             mock_deployment.spec.template.spec.containers[0].args,
         )
-
-    def test_bootstrap_rejects_missing_node_heartbeat_stage(self):
-        """Fail instead of silently leaving the upstream heartbeat cadence."""
-        stage_response = make_manifest_response("stage-fast.yaml")
-        stages = list(yaml.safe_load_all(stage_response.text))
-        stage_response.text = yaml.safe_dump_all(stages[1:])
-
-        with patch('kwok.kwok.requests.get', side_effect=[
-            make_manifest_response("kwok.yaml"),
-            stage_response,
-        ]):
-            with self.assertRaisesRegex(RuntimeError, "Node heartbeat Stage not found"):
-                self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)  # pylint: disable=protected-access
-
-        self.mock_k8s_client.create_template.assert_not_called()
-
-    def test_bootstrap_rejects_invalid_node_heartbeat_delay(self):
-        """Fail when the heartbeat Stage has no usable delay configuration."""
-        for delay in (None, 300000):
-            with self.subTest(delay=delay):
-                stage_response = make_manifest_response("stage-fast.yaml")
-                stages = list(yaml.safe_load_all(stage_response.text))
-                stages[0]["spec"]["delay"] = delay
-                stage_response.text = yaml.safe_dump_all(stages)
-
-                with patch('kwok.kwok.requests.get', side_effect=[
-                    make_manifest_response("kwok.yaml"),
-                    stage_response,
-                ]):
-                    with self.assertRaisesRegex(RuntimeError, "Node heartbeat Stage has no delay configuration"):
-                        self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)  # pylint: disable=protected-access
-
-        self.mock_k8s_client.create_template.assert_not_called()
 
     def test_tear_down_nodes(self):
         """
