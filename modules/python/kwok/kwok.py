@@ -1,5 +1,7 @@
 """KWOK (Kubernetes WithOut Kubelet) - Virtual Node/Pod Simulator.
 
+Node status heartbeats run every 300-305 seconds; Lease renewal is unchanged.
+
 Node creation is sequential by default, with 50 ms spacing. Opt in with
 --node-create-workers; --node-create-qps caps aggregate attempts (including
 retries) only in parallel mode. Conflict replacement and DRA requests add API
@@ -116,10 +118,28 @@ class KWOK(ABC):
             "V1Deployment",
         )
 
-        execute_with_retries(
-            self.k8s_client.apply_manifest_from_url,
-            stage_fast_yaml_url
-        )
+        response = execute_with_retries(requests.get, stage_fast_yaml_url, timeout=30)
+        response.raise_for_status()
+        has_node_heartbeat_stage = False
+        for doc in yaml.safe_load_all(response.text):
+            if not doc:
+                continue
+            if (doc.get("kind") == "Stage"
+                    and doc.get("metadata", {}).get("name") == "node-heartbeat-with-lease"):
+                delay = doc.get("spec", {}).get("delay")
+                if not isinstance(delay, dict):
+                    raise RuntimeError("Node heartbeat Stage has no delay configuration in stage-fast.yaml.")
+                # KWOK's jitter field is the upper bound, not an additional delay.
+                delay["durationMilliseconds"] = 300000
+                delay["jitterDurationMilliseconds"] = 305000
+                has_node_heartbeat_stage = True
+            execute_with_retries(
+                self.k8s_client.apply_manifest_from_file,
+                manifest_dict=doc,
+            )
+        if not has_node_heartbeat_stage:
+            raise RuntimeError("Node heartbeat Stage not found in stage-fast.yaml.")
+
         self._replace_config_map()
         if enable_metrics:
             metrics_usage_url = (f"https://github.com/{self.kwok_repo}/releases/"

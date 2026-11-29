@@ -65,6 +65,13 @@ def make_rendered_config_map():
     )
 
 
+def make_manifest_response(manifest_name):
+    """Create an HTTP response from the upstream KWOK release fixtures."""
+    manifest_path = os.path.join(os.path.dirname(__file__), "v0.7.0", manifest_name)
+    with open(manifest_path, encoding="utf-8") as manifest_file:
+        return MagicMock(text=manifest_file.read())
+
+
 def make_base_controller_deployment(image="registry.k8s.io/kwok/kwok:v0.7.0"):
     """Create a minimal upstream KWOK controller deployment object."""
     return client.V1Deployment(
@@ -206,13 +213,15 @@ class TestNodeIntegration(unittest.TestCase):
         mock_kwok_yaml_response.text = yaml.dump(deployment_dict)
 
         try:
-            with patch('kwok.kwok.requests.get', return_value=mock_kwok_yaml_response):
+            with patch('kwok.kwok.requests.get', side_effect=[
+                mock_kwok_yaml_response,
+                make_manifest_response("stage-fast.yaml"),
+            ]):
                 self.node.create()
             print("Nodes created successfully.")
-            self.mock_k8s_client.apply_manifest_from_url.assert_has_calls([
-                call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/stage-fast.yaml"),
-                call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/metrics-usage.yaml"),
-            ])
+            self.mock_k8s_client.apply_manifest_from_url.assert_called_once_with(
+                "https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/metrics-usage.yaml"
+            )
 
             controller_manifests = collect_applied_manifests(
                 self.mock_k8s_client.apply_manifest_from_file.call_args_list,
@@ -346,13 +355,13 @@ class TestNodeIntegration(unittest.TestCase):
         deployment_dict["apiVersion"] = "apps/v1"
         deployment_dict["kind"] = "Deployment"
         mock_kwok_yaml_response.text = yaml.dump(deployment_dict)
-        with patch('kwok.kwok.requests.get', return_value=mock_kwok_yaml_response):
+        with patch('kwok.kwok.requests.get', side_effect=[
+            mock_kwok_yaml_response,
+            make_manifest_response("stage-fast.yaml"),
+        ]):
             grouped_node.create()
 
-        self.mock_k8s_client.apply_manifest_from_url.assert_has_calls([
-            call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/stage-fast.yaml"),
-        ])
-        self.assertEqual(self.mock_k8s_client.apply_manifest_from_url.call_count, 1)
+        self.mock_k8s_client.apply_manifest_from_url.assert_not_called()
 
         controller_manifests = collect_applied_manifests(
             self.mock_k8s_client.apply_manifest_from_file.call_args_list,
@@ -405,9 +414,23 @@ class TestNodeIntegration(unittest.TestCase):
         deployment_dict["kind"] = "Deployment"
         mock_response.text = yaml.dump(deployment_dict)
 
-        with patch('kwok.kwok.requests.get', return_value=mock_response):
+        stage_response = make_manifest_response("stage-fast.yaml")
+        with patch('kwok.kwok.requests.get', side_effect=[mock_response, stage_response]) as mock_get:
             controller_base = self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)
 
+        mock_get.assert_has_calls([
+            call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/kwok.yaml", timeout=30),
+            call("https://github.com/kubernetes-sigs/kwok/releases/download/v0.7.0/stage-fast.yaml", timeout=30),
+        ])
+        expected_stages = list(yaml.safe_load_all(stage_response.text))
+        expected_stages[0]["spec"]["delay"].update(
+            durationMilliseconds=300000,
+            jitterDurationMilliseconds=305000,
+        )
+        self.assertEqual(
+            collect_applied_manifests(self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage"),
+            expected_stages,
+        )
         self.assertIsInstance(controller_base, client.V1Deployment)
         self.assertEqual(
             controller_base.spec.template.spec.containers[0].image,
@@ -434,6 +457,39 @@ class TestNodeIntegration(unittest.TestCase):
             "--manage-nodes-with-label-selector=kwok-controller-group=0",
             mock_deployment.spec.template.spec.containers[0].args,
         )
+
+    def test_bootstrap_rejects_missing_node_heartbeat_stage(self):
+        """Fail instead of silently leaving the upstream heartbeat cadence."""
+        stage_response = make_manifest_response("stage-fast.yaml")
+        stages = list(yaml.safe_load_all(stage_response.text))
+        stage_response.text = yaml.safe_dump_all(stages[1:])
+
+        with patch('kwok.kwok.requests.get', side_effect=[
+            make_manifest_response("kwok.yaml"),
+            stage_response,
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "Node heartbeat Stage not found"):
+                self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)  # pylint: disable=protected-access
+
+        self.mock_k8s_client.create_template.assert_not_called()
+
+    def test_bootstrap_rejects_invalid_node_heartbeat_delay(self):
+        """Fail when the heartbeat Stage has no usable delay configuration."""
+        for delay in (None, 300000):
+            with self.subTest(delay=delay):
+                stage_response = make_manifest_response("stage-fast.yaml")
+                stages = list(yaml.safe_load_all(stage_response.text))
+                stages[0]["spec"]["delay"] = delay
+                stage_response.text = yaml.safe_dump_all(stages)
+
+                with patch('kwok.kwok.requests.get', side_effect=[
+                    make_manifest_response("kwok.yaml"),
+                    stage_response,
+                ]):
+                    with self.assertRaisesRegex(RuntimeError, "Node heartbeat Stage has no delay configuration"):
+                        self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)  # pylint: disable=protected-access
+
+        self.mock_k8s_client.create_template.assert_not_called()
 
     def test_tear_down_nodes(self):
         """
@@ -682,7 +738,10 @@ class TestNodeCreation(unittest.TestCase):
         deployment.update(apiVersion="apps/v1", kind="Deployment")
         response = MagicMock(text=yaml.safe_dump(deployment))
         self.addCleanup(patch.stopall)
-        patch("kwok.kwok.requests.get", return_value=response).start()
+        patch("kwok.kwok.requests.get", side_effect=[
+            response,
+            make_manifest_response("stage-fast.yaml"),
+        ]).start()
         self.sleep = patch("kwok.kwok.time.sleep").start()
         self.output = patch("builtins.print").start()
 
