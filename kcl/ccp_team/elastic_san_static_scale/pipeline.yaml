@@ -119,7 +119,8 @@ stages:
               --service-endpoints Microsoft.Storage
 
           # The subscription requires clusters to authenticate with Microsoft Entra ID.
-          # 10 nodes of 250 Pods hold 2,500 attached Pods.
+          # 10 nodes of 250 Pods hold 2,500 attached Pods and use little of the
+          # subscription's quota. Change the count in a pull request if a run needs more.
           az aks create \
               --name "$(CLUSTER_NAME)" \
               --resource-group "$(CLUSTER_RESOURCE_GROUP)" \

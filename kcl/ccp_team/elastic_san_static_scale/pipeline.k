@@ -54,6 +54,11 @@ output = ap.Pipeline {
         }
     ]
     stages = [
+        # Not usable yet: run the pipeline on an existing cluster (cluster_id).
+        # The cluster is created in the default Telescope subscription, the
+        # only one whose storage write rate limit has been raised. The service
+        # connection cannot create role assignments there, so "Let the CSI
+        # driver use the Elastic SANs" fails until it is given that permission.
         ap.Stage {
             stage = "create_cluster"
             displayName = "Create AKS cluster"
@@ -78,7 +83,8 @@ az network vnet subnet update \\
     --service-endpoints Microsoft.Storage
 
 # The subscription requires clusters to authenticate with Microsoft Entra ID.
-# 10 nodes of 250 Pods hold 2,500 attached Pods.
+# 10 nodes of 250 Pods hold 2,500 attached Pods and use little of the
+# subscription's quota. Change the count in a pull request if a run needs more.
 az aks create \\
     --name "$(CLUSTER_NAME)" \\
     --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\

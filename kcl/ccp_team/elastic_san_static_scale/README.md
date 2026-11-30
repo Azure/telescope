@@ -52,13 +52,19 @@ With `create_cluster` set, the first stage creates a cluster that meets these re
 the later stages use it instead of `cluster_id`:
 
 - resource group and cluster `esan-static-<build ID>` in `southeastasia`, in the default
-  Telescope subscription;
+  Telescope subscription, the only one whose storage write rate limit has been raised;
 - virtual network `aks-vnet` with the subnet `nodes`, which has the `Microsoft.Storage`
   service endpoint;
 - Microsoft Entra ID authentication with Azure RBAC and no local accounts, which the
   subscription requires;
-- 10 `Standard_D8ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods;
+- 10 `Standard_D8ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods. The count is
+  fixed to use little of the subscription's quota; change it in a pull request if a run needs
+  more;
 - Azure Container Storage with Elastic SAN, with the memory limits of the CSI sidecars raised.
+
+The stage is not usable yet: the pipeline's service connection cannot create role assignments in
+that subscription, so the step that gives the kubelet identity its role fails. Until it is given
+that permission, run the pipeline on an existing cluster.
 
 The **Resolve AKS cluster** step of every job logs the cluster's resource ID. To keep working on
 the cluster in a later run, pass that ID as `cluster_id` and leave `create_cluster` unset.
