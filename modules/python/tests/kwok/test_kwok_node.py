@@ -419,8 +419,8 @@ class TestNodeIntegration(unittest.TestCase):
 
         stages = collect_applied_manifests(self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage")
         self.assertEqual(
-            stages[0]["spec"]["delay"],
-            {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000},
+            stages,
+            list(yaml.safe_load_all(make_manifest_response("stage-fast.yaml").text)),
         )
         self.assertIsInstance(controller_base, client.V1Deployment)
         self.assertEqual(
@@ -448,6 +448,60 @@ class TestNodeIntegration(unittest.TestCase):
             "--manage-nodes-with-label-selector=kwok-controller-group=0",
             mock_deployment.spec.template.spec.containers[0].args,
         )
+
+    def test_bootstrap_overrides_only_requested_heartbeat_fields(self):
+        for duration, jitter, expected_delay in [
+            (300, 305, {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000}),
+            (300, None, {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 610000}),
+            (None, 900, {"durationMilliseconds": 600000, "jitterDurationMilliseconds": 900000}),
+            (600, 600, {"durationMilliseconds": 600000, "jitterDurationMilliseconds": 600000}),
+        ]:
+            with self.subTest(duration=duration, jitter=jitter):
+                self.mock_k8s_client.reset_mock()
+                self.mock_k8s_client.get_config_map.return_value = None
+                self.mock_k8s_client.create_template.return_value = make_rendered_config_map()
+                node = Node(
+                    node_heartbeat_duration_seconds=duration,
+                    node_heartbeat_jitter_duration_seconds=jitter,
+                    k8s_client=self.mock_k8s_client,
+                )
+                with patch("kwok.kwok.requests.get", side_effect=[
+                    make_manifest_response("kwok.yaml"),
+                    make_manifest_response("stage-fast.yaml"),
+                ]):
+                    node._bootstrap_kwok("v0.7.0", enable_metrics=False)
+                expected_stages = list(yaml.safe_load_all(make_manifest_response("stage-fast.yaml").text))
+                next(
+                    stage for stage in expected_stages
+                    if stage["metadata"]["name"] == "node-heartbeat-with-lease"
+                )["spec"]["delay"] = expected_delay
+                self.assertEqual(
+                    collect_applied_manifests(
+                        self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage",
+                    ),
+                    expected_stages,
+                )
+
+    def test_bootstrap_rejects_inverted_heartbeat_bounds(self):
+        for duration, jitter in [(305, 300), (700, None), (None, 300)]:
+            with self.subTest(duration=duration, jitter=jitter):
+                self.mock_k8s_client.reset_mock()
+                node = Node(
+                    node_heartbeat_duration_seconds=duration,
+                    node_heartbeat_jitter_duration_seconds=jitter,
+                    k8s_client=self.mock_k8s_client,
+                )
+                with patch("kwok.kwok.requests.get", side_effect=[
+                    make_manifest_response("kwok.yaml"),
+                    make_manifest_response("stage-fast.yaml"),
+                ]), self.assertRaisesRegex(ValueError, "jitter upper bound"):
+                    node._bootstrap_kwok("v0.7.0", enable_metrics=False)
+                self.assertEqual(
+                    collect_applied_manifests(
+                        self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage",
+                    ),
+                    [],
+                )
 
     def test_tear_down_nodes(self):
         """
@@ -946,6 +1000,8 @@ class TestNodeCreation(unittest.TestCase):
         with patch("sys.argv", [
             "kwok", "--action", "validate", "--node-create-workers", "8",
             "--node-create-qps", "20", "--log-level", "WARNING",
+            "--node-heartbeat-duration-seconds", "300",
+            "--node-heartbeat-jitter-duration-seconds", "305",
         ]), patch.multiple(
             Node.k8s_client,
             get_config_map=self.k8s_client.get_config_map,
@@ -959,6 +1015,31 @@ class TestNodeCreation(unittest.TestCase):
         self.k8s_client.get_deployment.assert_called_once_with("kwok-controller-0", "kube-system")
         self.k8s_client.get_nodes.assert_called_once_with()
 
+    def test_cli_configures_heartbeat_during_creation(self):
+        with patch("sys.argv", [
+            "kwok", "--action", "create", "--kwok-release", "v0.7.0",
+            "--node-heartbeat-duration-seconds", "300",
+            "--node-heartbeat-jitter-duration-seconds", "305",
+        ]), patch.multiple(
+            Node.k8s_client,
+            get_config_map=self.k8s_client.get_config_map,
+            get_deployment=self.k8s_client.get_deployment,
+            create_template=self.k8s_client.create_template,
+            apply_manifest_from_file=self.k8s_client.apply_manifest_from_file,
+            delete_manifest_from_file=self.k8s_client.delete_manifest_from_file,
+            create_node=self.k8s_client.create_node,
+        ):
+            main()
+        stages = collect_applied_manifests(
+            self.k8s_client.apply_manifest_from_file.call_args_list, "Stage",
+        )
+        heartbeat = next(stage for stage in stages if stage["metadata"]["name"] == "node-heartbeat-with-lease")
+        self.assertEqual(
+            heartbeat["spec"]["delay"],
+            {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000},
+        )
+        self.k8s_client.create_node.assert_called_once()
+
     def test_cli_rejects_invalid_creation_options(self):
         for option, value, error in [
             ("--node-create-workers", "0", ValueError),
@@ -970,6 +1051,12 @@ class TestNodeCreation(unittest.TestCase):
             ("--node-create-qps", "inf", ValueError),
             ("--node-create-qps", "-inf", ValueError),
             ("--node-create-qps", "invalid", SystemExit),
+            ("--node-heartbeat-duration-seconds", "0", ValueError),
+            ("--node-heartbeat-duration-seconds", "-1", ValueError),
+            ("--node-heartbeat-duration-seconds", "1.5", SystemExit),
+            ("--node-heartbeat-jitter-duration-seconds", "0", ValueError),
+            ("--node-heartbeat-jitter-duration-seconds", "-1", ValueError),
+            ("--node-heartbeat-jitter-duration-seconds", "invalid", SystemExit),
         ]:
             with self.subTest(option=option, value=value), patch(
                 "sys.argv", ["kwok", "--action", "create", f"{option}={value}"],

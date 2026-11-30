@@ -4,6 +4,11 @@ Node creation is sequential by default, with 50 ms spacing. Opt in with
 --node-create-workers; --node-create-qps caps aggregate attempts (including
 retries) only in parallel mode. Conflict replacement and DRA requests add API
 traffic beyond that cap. Both options are accepted but unused by validation.
+
+Node heartbeat timing follows the selected upstream release unless overridden
+with --node-heartbeat-duration-seconds and/or
+--node-heartbeat-jitter-duration-seconds. The jitter duration is the interval's
+upper bound, not an additional delay; use 300 and 305 for a 300-305 second interval.
 """
 import argparse
 import time
@@ -61,6 +66,8 @@ class KWOK(ABC):
     cidr: str = DEFAULT_CIDR
     node_ip: str = DEFAULT_NODE_IP
     node_lease_duration_seconds: int = 40
+    node_heartbeat_duration_seconds: int | None = None
+    node_heartbeat_jitter_duration_seconds: int | None = None
     kube_connection_qps: float = DEFAULT_KUBE_CONNECTION_QPS
     kube_connection_burst: int = DEFAULT_KUBE_CONNECTION_BURST
     controller_cpu_request: str = DEFAULT_CONTROLLER_CPU_REQUEST
@@ -83,7 +90,7 @@ class KWOK(ABC):
         return response.json().get("tag_name")
 
     def _bootstrap_kwok(self, kwok_release, enable_metrics):
-        """Apply the shared KWOK manifests with a 300-305 second Node heartbeat and replace the ConfigMap.
+        """Apply shared KWOK manifests with optional heartbeat overrides and replace the ConfigMap.
 
         Returns the upstream kwok-controller Deployment as a V1Deployment
         for the caller to use as a template for per-shard controllers.
@@ -119,11 +126,18 @@ class KWOK(ABC):
         response = execute_with_retries(requests.get, stage_fast_yaml_url, timeout=30)
         response.raise_for_status()
         stages = [doc for doc in yaml.safe_load_all(response.text) if doc]
-        # KWOK's jitter field is the upper bound, not an additional delay.
-        next(doc for doc in stages if doc["metadata"]["name"] == "node-heartbeat-with-lease")["spec"]["delay"].update(
-            durationMilliseconds=300000,
-            jitterDurationMilliseconds=305000,
-        )
+        if (self.node_heartbeat_duration_seconds is not None
+                or self.node_heartbeat_jitter_duration_seconds is not None):
+            delay = next(
+                doc for doc in stages
+                if doc["metadata"]["name"] == "node-heartbeat-with-lease"
+            )["spec"]["delay"]
+            if self.node_heartbeat_duration_seconds is not None:
+                delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
+            if self.node_heartbeat_jitter_duration_seconds is not None:
+                delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
+            if delay["jitterDurationMilliseconds"] < delay["durationMilliseconds"]:
+                raise ValueError("Node heartbeat jitter upper bound must be at least the duration.")
         for doc in stages:
             execute_with_retries(
                 self.k8s_client.apply_manifest_from_file,
@@ -365,6 +379,12 @@ class Node(KWOK):
     node_create_qps: float = DEFAULT_NODE_CREATE_QPS
 
     def __post_init__(self):
+        for duration in (
+            self.node_heartbeat_duration_seconds,
+            self.node_heartbeat_jitter_duration_seconds,
+        ):
+            if duration is not None and duration <= 0:
+                raise ValueError("Node heartbeat durations must be greater than zero.")
         if self.node_create_workers < 1:
             raise ValueError("node_create_workers must be greater than zero.")
         if not math.isfinite(self.node_create_qps) or self.node_create_qps <= 0:
@@ -887,6 +907,17 @@ def main():
         help="KWOK nodeLeaseDurationSeconds (default: 40).",
     )
     parser.add_argument(
+        "--node-heartbeat-duration-seconds",
+        type=int,
+        help="Node heartbeat interval lower bound in seconds (default: upstream release value).",
+    )
+    parser.add_argument(
+        "--node-heartbeat-jitter-duration-seconds",
+        type=int,
+        help="Node heartbeat interval upper bound in seconds, not an additional delay "
+             "(default: upstream release value).",
+    )
+    parser.add_argument(
         "--pod-play-stage-parallelism",
         type=int,
         default=POD_PLAY_STAGE_PARALLELISM,
@@ -933,6 +964,8 @@ def main():
         controller_memory_limit=args.controller_memory_limit,
         node_selector=args.node_selector,
         node_lease_duration_seconds=args.node_lease_duration_seconds,
+        node_heartbeat_duration_seconds=args.node_heartbeat_duration_seconds,
+        node_heartbeat_jitter_duration_seconds=args.node_heartbeat_jitter_duration_seconds,
         pod_play_stage_parallelism=args.pod_play_stage_parallelism
     )
     if args.action == "create":
