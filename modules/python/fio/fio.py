@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import shlex
 import subprocess
 from datetime import datetime, timezone
 import yaml
@@ -55,16 +56,6 @@ def calculate_pod_startup_latency(pod):
         logger.error(f"Error calculating pod startup latency for pod {pod.metadata.name}: {str(e)}")
         return None
 
-def _run_job_manifest(action, overlay, job_name):
-    logger.info("Rendering %s for kubectl %s (job %s)", overlay, action, job_name)
-    rendered = subprocess.run(["kubectl", "kustomize", overlay], stdout=subprocess.PIPE, check=True)
-    manifest = subprocess.run(
-        ["envsubst"], input=rendered.stdout, stdout=subprocess.PIPE,
-        env={**os.environ, "name": job_name}, check=True,
-    )
-    subprocess.run(["kubectl", action, "-f", "-"], input=manifest.stdout, check=True)
-
-
 def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_name, kustomize_dir, result_dir, image):
     if not image.strip():
         raise ValueError("A non-empty Fio container image is required")
@@ -93,7 +84,7 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
     ]
 
     os.makedirs(result_dir, exist_ok=True)
-    overlay = os.path.join(kustomize_dir, "overlays", storage_name, "deployment")
+    overlay = shlex.quote(os.path.join(kustomize_dir, "overlays", storage_name, "deployment"))
     job_node_mapping = []  # Store job names and their corresponding nodes
 
     for i, node in enumerate(fio_nodes):
@@ -124,7 +115,9 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
         with open(patch_file, "w", encoding="utf-8") as f:
             yaml.dump(patch, f)
 
-        _run_job_manifest("apply", overlay, job_name)
+        create_command = f"kubectl kustomize {overlay} | name={job_name} envsubst | kubectl apply -f -"
+        logger.info("Running command: %s", create_command)
+        subprocess.run(["bash", "-o", "pipefail", "-c", create_command], check=True)
 
     metadata_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}-metadata.json"
     result_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}.json"
@@ -183,7 +176,9 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
             f.write(json.dumps(metadata) + "\n")
             logger.info(f"Metadata saved to {metadata_path}")
 
-        _run_job_manifest("delete", overlay, job_name)
+        delete_command = f"kubectl kustomize {overlay} | name={job_name} envsubst | kubectl delete -f -"
+        logger.info("Running command: %s", delete_command)
+        subprocess.run(["bash", "-o", "pipefail", "-c", delete_command], check=True)
 
 def collect(vm_size, block_size, iodepth, method, numjobs, file_size, result_dir, run_url, cloud_info):
     raw_result_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}.json"

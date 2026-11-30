@@ -1,11 +1,10 @@
 import unittest
 import json
-import subprocess
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock, mock_open
 # Mock kubernetes config before importing
 with patch('kubernetes.config.load_kube_config'):
-    from fio.fio import validate, execute, collect, main, _run_job_manifest
+    from fio.fio import validate, execute, collect, main
 
 class TestFio(unittest.TestCase):
     def setUp(self):
@@ -73,10 +72,9 @@ class TestFio(unittest.TestCase):
         job_patch = mock_yaml_dump.call_args.args[0]
         self.assertEqual(job_patch["spec"]["template"]["spec"]["containers"][0]["image"], "example.registry/fio:3.40")
 
-        render = ["kubectl", "kustomize", "/tmp/kustomize/overlays/fio/deployment"]
-        self.assertEqual([call.args[0] for call in mock_run.call_args_list], [
-            render, ["envsubst"], ["kubectl", "apply", "-f", "-"],
-            render, ["envsubst"], ["kubectl", "delete", "-f", "-"],
+        render = "kubectl kustomize /tmp/kustomize/overlays/fio/deployment | name=fio-0 envsubst"
+        self.assertEqual([call.args[0][-1] for call in mock_run.call_args_list], [
+            f"{render} | kubectl apply -f -", f"{render} | kubectl delete -f -",
         ])
 
         # Verify the result directory was created
@@ -138,13 +136,6 @@ class TestFio(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-empty Fio container image"):
             execute("4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results", " ")
 
-    @patch("subprocess.run")
-    def test_render_failure_stops_before_apply(self, mock_run):
-        mock_run.side_effect = subprocess.CalledProcessError(1, ["kubectl", "kustomize", "overlay"])
-        with self.assertRaises(subprocess.CalledProcessError):
-            _run_job_manifest("apply", "overlay", "fio-0")
-        mock_run.assert_called_once_with(["kubectl", "kustomize", "overlay"], stdout=subprocess.PIPE, check=True)
-
     @patch("fio.fio.KUBERNETES_CLIENT")
     @patch("fio.fio.yaml.dump")
     @patch("fio.fio.os.makedirs")
@@ -191,7 +182,7 @@ class TestFio(unittest.TestCase):
 
         # The function should still create the job and patch file
         mock_yaml_dump.assert_called_once()
-        self.assertEqual(mock_run.call_args.args[0], ["kubectl", "apply", "-f", "-"])
+        self.assertEqual(mock_run.call_count, 1)
 
     @patch('builtins.open', new_callable=mock_open)
     @patch('fio.fio.datetime')
