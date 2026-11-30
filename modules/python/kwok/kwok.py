@@ -83,7 +83,7 @@ class KWOK(ABC):
         return response.json().get("tag_name")
 
     def _bootstrap_kwok(self, kwok_release, enable_metrics):
-        """Apply the shared KWOK manifests with a 300-305 second Node heartbeat.
+        """Apply the shared KWOK manifests with a 300-305 second Node heartbeat and replace the ConfigMap.
 
         Returns the upstream kwok-controller Deployment as a V1Deployment
         for the caller to use as a template for per-shard controllers.
