@@ -6,8 +6,12 @@ import lib.steps.azure
 import lib.steps.common
 
 
-# resolveCluster, prepareCluster and recordScaleState are in job_steps.k.
+# resolveCluster, prepareCluster, recordScaleState and applyManifests are in
+# job_steps.k.
 output = ap.Pipeline {
+    # Runs only when queued by hand: a run creates billable Elastic SAN volumes.
+    trigger = "none"
+    pr = "none"
     pool = const.DEFAULT_POOL
     parameters = [
         ap.Parameter {
@@ -23,8 +27,8 @@ output = ap.Pipeline {
             default = "none"
         }
         ap.Parameter {
-            name = "run_provision_disk"
-            displayName = "Provision disks and bind PV/PVCs"
+            name = "run_provision_volume"
+            displayName = "Provision volumes and bind PV/PVCs"
             type = "boolean"
             default = False
         }
@@ -41,24 +45,19 @@ output = ap.Pipeline {
             default = False
         }
         ap.Parameter {
-            name = "disk_target_total"
-            displayName = "Desired total Bound Elastic SAN disks"
+            name = "volume_target_total"
+            displayName = "Desired total Bound Elastic SAN volumes"
             type = "number"
-            default = 40000
+            default = 100
         }
         ap.Parameter {
             name = "attach_target_total"
             displayName = "Desired total attached Deployment Pods"
             type = "number"
-            default = 40000
+            default = 100
         }
     ]
     stages = [
-        # Not usable yet: run the pipeline on an existing cluster (cluster_id).
-        # The cluster is created in the default Telescope subscription, the
-        # only one whose storage write rate limit has been raised. The service
-        # connection cannot create role assignments there, so "Let the CSI
-        # driver use the Elastic SANs" fails until it is given that permission.
         ap.Stage {
             stage = "create_cluster"
             displayName = "Create AKS cluster"
@@ -69,10 +68,28 @@ output = ap.Pipeline {
                     displayName = "Create AKS cluster with Elastic SAN"
                     steps = [
                         resolveCluster
-                        azure.CreateResourceGroup(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "southeastasia", "$(CLUSTER_SUBSCRIPTION)")
-                        azure.CreateVNet(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "aks-vnet", "10.224.0.0/12", "$(CLUSTER_SUBSCRIPTION)")
-                        azure.CreateSubnet(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "aks-vnet", "nodes", "10.224.0.0/20", "$(CLUSTER_SUBSCRIPTION)")
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Create AKS cluster", script = """
+                        azure.CreateResourceGroup(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "$(CLUSTER_RESOURCE_GROUP)",
+                            "southeastasia",
+                            "$(CLUSTER_SUBSCRIPTION)")
+                        azure.CreateVNet(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "$(CLUSTER_RESOURCE_GROUP)",
+                            "aks-vnet",
+                            "10.224.0.0/12",
+                            "$(CLUSTER_SUBSCRIPTION)")
+                        azure.CreateSubnet(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "$(CLUSTER_RESOURCE_GROUP)",
+                            "aks-vnet",
+                            "nodes",
+                            "10.224.0.0/20",
+                            "$(CLUSTER_SUBSCRIPTION)")
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Create AKS cluster",
+                            """
 az extension add \\
     --upgrade \\
     --name k8s-extension
@@ -102,28 +119,36 @@ az aks create \\
     --max-pods 250 \\
     --enable-azure-container-storage elasticSan
 """)
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Let the CSI driver use the Elastic SANs", script = """
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Let the CSI driver use the Elastic SANs",
+                            """
 # The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
 # are in the node resource group.
-read -r kubelet_object_id node_resource_group <<< "$(az aks show \\
+kubelet_and_node_resource_group=$(az aks show \\
     --name "$(CLUSTER_NAME)" \\
     --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\
     --subscription "$(CLUSTER_SUBSCRIPTION)" \\
     --query "join(' ', [identityProfile.kubeletidentity.objectId, nodeResourceGroup])" \\
-    --output tsv)"
+    --output tsv)
+read -r kubelet_object_id node_resource_group <<< "$kubelet_and_node_resource_group"
 az role assignment create \\
     --assignee-object-id "$kubelet_object_id" \\
     --assignee-principal-type ServicePrincipal \\
     --role "Azure Container Storage Operator" \\
     --scope "/subscriptions/$(CLUSTER_SUBSCRIPTION)/resourceGroups/$node_resource_group"
 """)
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Raise CSI sidecar memory limits", script = """
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Raise CSI sidecar memory limits",
+                            """
 az extension add \\
     --upgrade \\
     --name k8s-extension
 
 # With their default memory limits the CSI sidecars are OOM-killed once the
-# cluster has tens of thousands of volumes, and Pods stop attaching.
+# cluster has tens of thousands of volumes, and Pods stop attaching. The new
+# limits are untuned.
 az k8s-extension update \\
     --cluster-type managedClusters \\
     --cluster-name "$(CLUSTER_NAME)" \\
@@ -140,36 +165,47 @@ az k8s-extension update \\
             ]
         }
         ap.Stage {
-            stage = "provision_disk"
-            displayName = "Provision disks"
+            stage = "provision_volume"
+            displayName = "Provision volumes"
             dependsOn = ["create_cluster"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_provision_disk }})"
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_provision_volume }})"
             jobs = [
                 job.Job {
                     job = "provision"
-                    displayName = "Provision disks and bind PV/PVCs"
-                    # 48 hours. Volume writes are paced at 3,000 per hour, so
-                    # 40,000 volumes alone take about 14 hours.
+                    displayName = "Provision volumes and bind PV/PVCs"
+                    # 48 hours instead of the default 60 minutes. Volume writes
+                    # are paced at 3,000 per hour, so 40,000 volumes alone take
+                    # about 14 hours.
                     timeoutInMinutes = 2880
                     steps = prepareCluster + [
                         steps.Bash {
                             displayName = "Install Python dependencies"
                             bash = """
-python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \\
+python3 -m pip install \\
+    --disable-pip-version-check \\
+    --target "$(Agent.TempDirectory)/python-deps" \\
     --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
 """
                         }
                         common.RecordCurrentTime("PROVISION_START_TIME")
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Provision Elastic SAN volumes", script = """
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Provision Elastic SAN volumes",
+                            """
 PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
-    --disk-total "$(DISK_TOTAL)" \\
-    --disk-target-total \${{ parameters.disk_target_total }}
+    --volume-total "$(VOLUME_TOTAL)" \\
+    --volume-target-total \${{ parameters.volume_target_total }} \\
+    --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
 """)
                         # Also the time provisioning ended.
                         common.RecordCurrentTime("BIND_START_TIME")
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Bind PV/PVCs", script = """
-# Written by provision.py; its volumes_file_line describes the columns.
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Bind PV/PVCs",
+                            """
+# Written by the step above; volumes_file_line in provision.py describes the
+# columns.
 volumes_file="$(Agent.TempDirectory)/volumes.tsv"
 if [[ ! -s "$volumes_file" ]]; then
     echo "No new volumes to bind"
@@ -178,32 +214,36 @@ fi
 
 # One trace line per command would bury the log under the per-volume loop.
 set +x
-manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
 # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
 # Selects exactly the claims this run adds.
-export generation="i$(DISK_TOTAL)-to-\${{ parameters.disk_target_total }}"
+export generation="$(VOLUME_TOTAL)-to-\${{ parameters.volume_target_total }}"
 export index namespace name_suffix san_name volume_handle target_iqn target_portal
 while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
     # The namespace goes first in its file, so one apply creates it before the
     # claims in it.
     if [[ ! -e "$rendered/$namespace.yaml" ]]; then
-        kubectl create namespace "$namespace" --dry-run=client --output yaml > "$rendered/$namespace.yaml"
+        kubectl create namespace "$namespace" \\
+            --dry-run=client \\
+            --output yaml \\
+            > "$rendered/$namespace.yaml"
     fi
-    envsubst < "$manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
+    envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
 done < "$volumes_file"
 
 set -x
-# Four files at a time, one kubectl per file. kubectl prints one line per
-# object; its errors still reach the log.
-find "$rendered" -name '*.yaml' -print0 \\
-    | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \\
-    > /dev/null
-kubectl wait persistentvolumeclaims --all-namespaces --selector "telescope-disk-generation=$generation" --for=jsonpath='{.status.phase}'=Bound --timeout=1h
+${applyManifests("$rendered")}
+# kubectl wait gives up after 30 seconds by default. 100 claims were Bound
+# within a minute; an hour is an untuned allowance for 40,000.
+kubectl wait persistentvolumeclaims \\
+    --all-namespaces \\
+    --selector "telescope-volume-generation=$generation" \\
+    --for=jsonpath='{.status.phase}'=Bound \\
+    --timeout=1h
 """)
                         common.RecordCurrentTime("BIND_END_TIME")
-                        recordScaleState("\${{ parameters.disk_target_total }}", "$(ATTACHED_TOTAL)")
+                        recordScaleState("\${{ parameters.volume_target_total }}", "$(ATTACHED_TOTAL)")
                     ]
                 }
             ]
@@ -211,19 +251,25 @@ kubectl wait persistentvolumeclaims --all-namespaces --selector "telescope-disk-
         ap.Stage {
             stage = "attach_pod"
             displayName = "Attach Pods"
-            dependsOn = ["create_cluster", "provision_disk"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_disk.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_attach_pod }})"
+            dependsOn = ["create_cluster", "provision_volume"]
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_attach_pod }})"
             jobs = [
                 job.Job {
                     job = "attach"
                     displayName = "Create Deployments and wait for Pod Ready"
+                    # 48 hours instead of the default 60 minutes, like the
+                    # provision job: how long 40,000 Pods take to attach has
+                    # not been measured.
                     timeoutInMinutes = 2880
                     steps = prepareCluster + [
                         common.RecordCurrentTime("ATTACH_START_TIME")
-                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Create Deployments and wait for Pod Ready", script = """
+                        azure.AzCli(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "Create Deployments and wait for Pod Ready",
+                            """
 attach_target_total=\${{ parameters.attach_target_total }}
-if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(DISK_TOTAL) )); then
-    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and diskTotal $(DISK_TOTAL)" >&2
+if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(VOLUME_TOTAL) )); then
+    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
     exit 1
 fi
 if (( attach_target_total == $(ATTACHED_TOTAL) )); then
@@ -233,34 +279,35 @@ fi
 
 # One trace line per command would bury the log under the per-volume loop.
 set +x
-manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
 # One file per namespace: up to 100 Deployments.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
 # Selects exactly the Deployments this run adds.
-export generation="i$(ATTACHED_TOTAL)-to-$attach_target_total"
+export generation="$(ATTACHED_TOTAL)-to-$attach_target_total"
 export index namespace name_suffix BUSYBOX_IMAGE="${const.BUSYBOX_IMAGE}"
 # One Deployment per volume index in [attachedTotal, attach_target_total).
 for (( index = $(ATTACHED_TOTAL); index < attach_target_total; index++ )); do
     # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
     # volume group.
-    printf -v name_suffix 's%03d-vg%03d-v%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
-    namespace="telescope-esan-\${name_suffix%-v*}"
-    envsubst < "$manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
+    printf -v name_suffix 'san-%03d-group-%03d-volume-%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
+    namespace="telescope-esan-\${name_suffix%-volume-*}"
+    envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
 done
 
 set -x
-# Four files at a time, one kubectl per file. kubectl prints one line per
-# object; its errors still reach the log.
-find "$rendered" -name '*.yaml' -print0 \\
-    | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \\
-    > /dev/null
+${applyManifests("$rendered")}
 # A Deployment is Available once its Pod is Ready. Its Pod may not exist yet
-# right after the apply, so wait on the Deployments.
-kubectl wait deployments --all-namespaces --selector "telescope-attach-generation=$generation" --for=condition=Available --timeout=2h
+# right after the apply, so wait on the Deployments. kubectl wait gives up
+# after 30 seconds by default. 10 Pods were Ready in about 20 seconds; two
+# hours is an untuned allowance for 40,000.
+kubectl wait deployments \\
+    --all-namespaces \\
+    --selector "telescope-attach-generation=$generation" \\
+    --for=condition=Available \\
+    --timeout=2h
 """)
                         common.RecordCurrentTime("ATTACH_END_TIME")
-                        recordScaleState("$(DISK_TOTAL)", "\${{ parameters.attach_target_total }}")
+                        recordScaleState("$(VOLUME_TOTAL)", "\${{ parameters.attach_target_total }}")
                     ]
                 }
             ]
@@ -268,12 +315,15 @@ kubectl wait deployments --all-namespaces --selector "telescope-attach-generatio
         ap.Stage {
             stage = "cleanup_resource_group"
             displayName = "Delete AKS resource group"
-            dependsOn = ["create_cluster", "provision_disk", "attach_pod"]
+            dependsOn = ["create_cluster", "provision_volume", "attach_pod"]
             condition = "and(always(), \${{ parameters.run_cleanup_resource_group }})"
             jobs = [
                 job.Job {
                     job = "cleanup"
                     displayName = "Delete resource group"
+                    # The same 48 hours as the other jobs: how long a resource
+                    # group with 40,000 volumes takes to delete has not been
+                    # measured, and the default 60 minutes may not be enough.
                     timeoutInMinutes = 2880
                     steps = [
                         resolveCluster

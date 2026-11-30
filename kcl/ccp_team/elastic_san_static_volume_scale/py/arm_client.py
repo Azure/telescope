@@ -197,7 +197,11 @@ class ArmClient:
     async def wait_succeeded(
         self, resource_id: str, timeout_seconds: int = 1_800
     ) -> dict[str, Any]:
-        """Return the resource once its provisioningState is Succeeded."""
+        """Return the resource once its provisioningState is Succeeded.
+
+        The default of 30 minutes is untuned: a run that created a SAN, a
+        volume group and 100 volumes took under 6 minutes in all.
+        """
         deadline = time.monotonic() + timeout_seconds
         while True:
             resource = await self.request("GET", resource_id)

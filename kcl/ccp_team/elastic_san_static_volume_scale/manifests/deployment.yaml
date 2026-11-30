@@ -6,7 +6,6 @@ metadata:
   namespace: ${namespace}
   labels:
     telescope-workload: elastic-san-static-scale
-    telescope-cluster: "${CLUSTER_LABEL}"
     telescope-volume-index: "${index}"
     telescope-attach-generation: "${generation}"
 spec:
@@ -19,13 +18,11 @@ spec:
   selector:
     matchLabels:
       telescope-workload: elastic-san-static-scale
-      telescope-cluster: "${CLUSTER_LABEL}"
       telescope-volume-index: "${index}"
   template:
     metadata:
       labels:
         telescope-workload: elastic-san-static-scale
-        telescope-cluster: "${CLUSTER_LABEL}"
         telescope-volume-index: "${index}"
         telescope-attach-generation: "${generation}"
     spec:

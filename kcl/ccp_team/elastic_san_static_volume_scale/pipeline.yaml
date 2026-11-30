@@ -1,4 +1,5 @@
 pool: AKS-Telescope-Airlock
+trigger: none
 parameters:
 - name: create_cluster
   displayName: Create the AKS cluster first (cluster_id is ignored)
@@ -8,8 +9,8 @@ parameters:
   displayName: Existing AKS ARM resource ID
   type: string
   default: none
-- name: run_provision_disk
-  displayName: Provision disks and bind PV/PVCs
+- name: run_provision_volume
+  displayName: Provision volumes and bind PV/PVCs
   type: boolean
   default: false
 - name: run_attach_pod
@@ -20,14 +21,15 @@ parameters:
   displayName: Delete the AKS resource group after the run
   type: boolean
   default: false
-- name: disk_target_total
-  displayName: Desired total Bound Elastic SAN disks
+- name: volume_target_total
+  displayName: Desired total Bound Elastic SAN volumes
   type: number
-  default: 40000
+  default: 100
 - name: attach_target_total
   displayName: Desired total attached Deployment Pods
   type: number
-  default: 40000
+  default: 100
+pr: none
 stages:
 - stage: create_cluster
   displayName: Create AKS cluster
@@ -40,18 +42,21 @@ stages:
         cluster_id="${{ parameters.cluster_id }}"
         if [[ "${{ parameters.create_cluster }}" == True ]]; then
             cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
-        elif [[ "$cluster_id" == none ]]; then
-            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
-            exit 1
         fi
         echo "AKS cluster: $cluster_id"
 
-        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
-        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        # The cleanup stage deletes the resource group named in this ID, so anything
+        # but a whole AKS resource ID is rejected. Azure prints some segments in lower
+        # case (resourcegroups), hence nocasematch.
+        shopt -s nocasematch
+        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+            echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
+            exit 1
+        fi
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
       displayName: Resolve AKS cluster
     - task: AzureCLI@2
       inputs:
@@ -147,12 +152,13 @@ stages:
           set -exo pipefail
           # The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
           # are in the node resource group.
-          read -r kubelet_object_id node_resource_group <<< "$(az aks show \
+          kubelet_and_node_resource_group=$(az aks show \
               --name "$(CLUSTER_NAME)" \
               --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
               --subscription "$(CLUSTER_SUBSCRIPTION)" \
               --query "join(' ', [identityProfile.kubeletidentity.objectId, nodeResourceGroup])" \
-              --output tsv)"
+              --output tsv)
+          read -r kubelet_object_id node_resource_group <<< "$kubelet_and_node_resource_group"
           az role assignment create \
               --assignee-object-id "$kubelet_object_id" \
               --assignee-principal-type ServicePrincipal \
@@ -171,7 +177,8 @@ stages:
               --name k8s-extension
 
           # With their default memory limits the CSI sidecars are OOM-killed once the
-          # cluster has tens of thousands of volumes, and Pods stop attaching.
+          # cluster has tens of thousands of volumes, and Pods stop attaching. The new
+          # limits are untuned.
           az k8s-extension update \
               --cluster-type managedClusters \
               --cluster-name "$(CLUSTER_NAME)" \
@@ -183,32 +190,35 @@ stages:
               --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiProvisioner.limits.memory=2Gi \
               --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiResizer.limits.memory=4Gi
       displayName: Raise CSI sidecar memory limits
-- stage: provision_disk
-  displayName: Provision disks
+- stage: provision_volume
+  displayName: Provision volumes
   dependsOn:
   - create_cluster
-  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_provision_disk }})
+  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_provision_volume }})
   jobs:
   - job: provision
-    displayName: Provision disks and bind PV/PVCs
+    displayName: Provision volumes and bind PV/PVCs
     timeoutInMinutes: 2880
     steps:
     - bash: |
         cluster_id="${{ parameters.cluster_id }}"
         if [[ "${{ parameters.create_cluster }}" == True ]]; then
             cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
-        elif [[ "$cluster_id" == none ]]; then
-            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
-            exit 1
         fi
         echo "AKS cluster: $cluster_id"
 
-        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
-        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        # The cleanup stage deletes the resource group named in this ID, so anything
+        # but a whole AKS resource ID is rejected. Azure prints some segments in lower
+        # case (resourcegroups), hence nocasematch.
+        shopt -s nocasematch
+        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+            echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
+            exit 1
+        fi
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
       displayName: Resolve AKS cluster
     - task: KubeloginInstaller@0
       displayName: Install kubelogin
@@ -241,18 +251,25 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          cluster_uid=$(az aks show --name "$(CLUSTER_NAME)" --resource-group "$(CLUSTER_RESOURCE_GROUP)" --subscription "$(CLUSTER_SUBSCRIPTION)" --query resourceUid --output tsv)
+          scale_state=$(kubectl get configmap telescope-esan-static-scale \
+              --namespace kube-system \
+              --ignore-not-found \
+              --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
           # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-          read -r disk_total attached_total <<< "$(kubectl get configmap telescope-esan-static-scale --namespace kube-system --ignore-not-found --output jsonpath='{.data.diskTotal} {.data.attachedTotal}')"
+          if [[ ! "${scale_state:-0 0}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+              echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
+              exit 1
+          fi
 
           # xtrace would print each logging command a second time.
           set +x
-          echo "##vso[task.setvariable variable=CLUSTER_LABEL]$(printf '%s' "$cluster_uid" | sha256sum | cut --characters 1-12)"
-          echo "##vso[task.setvariable variable=DISK_TOTAL]${disk_total:-0}"
-          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${attached_total:-0}"
-      displayName: Read cluster and scale state
+          echo "##vso[task.setvariable variable=VOLUME_TOTAL]${BASH_REMATCH[1]}"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${BASH_REMATCH[2]}"
+      displayName: Read scale state
     - bash: |
-        python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \
+        python3 -m pip install \
+            --disable-pip-version-check \
+            --target "$(Agent.TempDirectory)/python-deps" \
             --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
       displayName: Install Python dependencies
     - bash: |
@@ -270,8 +287,9 @@ stages:
           set -exo pipefail
           PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \
               --cluster-id "$(CLUSTER_ID)" \
-              --disk-total "$(DISK_TOTAL)" \
-              --disk-target-total ${{ parameters.disk_target_total }}
+              --volume-total "$(VOLUME_TOTAL)" \
+              --volume-target-total ${{ parameters.volume_target_total }} \
+              --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
       displayName: Provision Elastic SAN volumes
     - bash: |
         set -exo pipefail
@@ -286,7 +304,8 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          # Written by provision.py; its volumes_file_line describes the columns.
+          # Written by the step above; volumes_file_line in provision.py describes the
+          # columns.
           volumes_file="$(Agent.TempDirectory)/volumes.tsv"
           if [[ ! -s "$volumes_file" ]]; then
               echo "No new volumes to bind"
@@ -295,29 +314,42 @@ stages:
 
           # One trace line per command would bury the log under the per-volume loop.
           set +x
-          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
           # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
           rendered="$(Agent.TempDirectory)/rendered"
           mkdir "$rendered"
           # Selects exactly the claims this run adds.
-          export generation="i$(DISK_TOTAL)-to-${{ parameters.disk_target_total }}"
+          export generation="$(VOLUME_TOTAL)-to-${{ parameters.volume_target_total }}"
           export index namespace name_suffix san_name volume_handle target_iqn target_portal
           while IFS=$'\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
               # The namespace goes first in its file, so one apply creates it before the
               # claims in it.
               if [[ ! -e "$rendered/$namespace.yaml" ]]; then
-                  kubectl create namespace "$namespace" --dry-run=client --output yaml > "$rendered/$namespace.yaml"
+                  kubectl create namespace "$namespace" \
+                      --dry-run=client \
+                      --output yaml \
+                      > "$rendered/$namespace.yaml"
               fi
-              envsubst < "$manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
+              envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
           done < "$volumes_file"
 
           set -x
-          # Four files at a time, one kubectl per file. kubectl prints one line per
-          # object; its errors still reach the log.
+          # One kubectl per file, four at a time; four is untuned. kubectl prints one
+          # line per object, which is dropped; its errors still reach the log.
           find "$rendered" -name '*.yaml' -print0 \
-              | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \
+              | xargs --null --max-args 1 --max-procs 4 \
+                  kubectl apply \
+                      --server-side \
+                      --force-conflicts \
+                      --field-manager telescope-esan-static \
+                      --filename \
               > /dev/null
-          kubectl wait persistentvolumeclaims --all-namespaces --selector "telescope-disk-generation=$generation" --for=jsonpath='{.status.phase}'=Bound --timeout=1h
+          # kubectl wait gives up after 30 seconds by default. 100 claims were Bound
+          # within a minute; an hour is an untuned allowance for 40,000.
+          kubectl wait persistentvolumeclaims \
+              --all-namespaces \
+              --selector "telescope-volume-generation=$generation" \
+              --for=jsonpath='{.status.phase}'=Bound \
+              --timeout=1h
       displayName: Bind PV/PVCs
     - bash: |
         set -exo pipefail
@@ -332,17 +364,24 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          kubectl create configmap telescope-esan-static-scale --namespace kube-system \
-              --from-literal diskTotal="${{ parameters.disk_target_total }}" --from-literal attachedTotal="$(ATTACHED_TOTAL)" \
-              --dry-run=client --output yaml \
-              | kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename -
+          kubectl create configmap telescope-esan-static-scale \
+              --namespace kube-system \
+              --from-literal volumeTotal="${{ parameters.volume_target_total }}" \
+              --from-literal attachedTotal="$(ATTACHED_TOTAL)" \
+              --dry-run=client \
+              --output yaml \
+              | kubectl apply \
+                  --server-side \
+                  --force-conflicts \
+                  --field-manager telescope-esan-static \
+                  --filename -
       displayName: Record scale state
 - stage: attach_pod
   displayName: Attach Pods
   dependsOn:
   - create_cluster
-  - provision_disk
-  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_disk.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_attach_pod }})
+  - provision_volume
+  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_attach_pod }})
   jobs:
   - job: attach
     displayName: Create Deployments and wait for Pod Ready
@@ -352,18 +391,21 @@ stages:
         cluster_id="${{ parameters.cluster_id }}"
         if [[ "${{ parameters.create_cluster }}" == True ]]; then
             cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
-        elif [[ "$cluster_id" == none ]]; then
-            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
-            exit 1
         fi
         echo "AKS cluster: $cluster_id"
 
-        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
-        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        # The cleanup stage deletes the resource group named in this ID, so anything
+        # but a whole AKS resource ID is rejected. Azure prints some segments in lower
+        # case (resourcegroups), hence nocasematch.
+        shopt -s nocasematch
+        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+            echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
+            exit 1
+        fi
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
       displayName: Resolve AKS cluster
     - task: KubeloginInstaller@0
       displayName: Install kubelogin
@@ -396,16 +438,21 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          cluster_uid=$(az aks show --name "$(CLUSTER_NAME)" --resource-group "$(CLUSTER_RESOURCE_GROUP)" --subscription "$(CLUSTER_SUBSCRIPTION)" --query resourceUid --output tsv)
+          scale_state=$(kubectl get configmap telescope-esan-static-scale \
+              --namespace kube-system \
+              --ignore-not-found \
+              --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
           # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-          read -r disk_total attached_total <<< "$(kubectl get configmap telescope-esan-static-scale --namespace kube-system --ignore-not-found --output jsonpath='{.data.diskTotal} {.data.attachedTotal}')"
+          if [[ ! "${scale_state:-0 0}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+              echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
+              exit 1
+          fi
 
           # xtrace would print each logging command a second time.
           set +x
-          echo "##vso[task.setvariable variable=CLUSTER_LABEL]$(printf '%s' "$cluster_uid" | sha256sum | cut --characters 1-12)"
-          echo "##vso[task.setvariable variable=DISK_TOTAL]${disk_total:-0}"
-          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${attached_total:-0}"
-      displayName: Read cluster and scale state
+          echo "##vso[task.setvariable variable=VOLUME_TOTAL]${BASH_REMATCH[1]}"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${BASH_REMATCH[2]}"
+      displayName: Read scale state
     - bash: |
         set -exo pipefail
         TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
@@ -420,8 +467,8 @@ stages:
         inlineScript: |
           set -exo pipefail
           attach_target_total=${{ parameters.attach_target_total }}
-          if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(DISK_TOTAL) )); then
-              echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and diskTotal $(DISK_TOTAL)" >&2
+          if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(VOLUME_TOTAL) )); then
+              echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
               exit 1
           fi
           if (( attach_target_total == $(ATTACHED_TOTAL) )); then
@@ -431,31 +478,41 @@ stages:
 
           # One trace line per command would bury the log under the per-volume loop.
           set +x
-          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
           # One file per namespace: up to 100 Deployments.
           rendered="$(Agent.TempDirectory)/rendered"
           mkdir "$rendered"
           # Selects exactly the Deployments this run adds.
-          export generation="i$(ATTACHED_TOTAL)-to-$attach_target_total"
+          export generation="$(ATTACHED_TOTAL)-to-$attach_target_total"
           export index namespace name_suffix BUSYBOX_IMAGE="mcr.microsoft.com/azurelinux/busybox:1.36"
           # One Deployment per volume index in [attachedTotal, attach_target_total).
           for (( index = $(ATTACHED_TOTAL); index < attach_target_total; index++ )); do
               # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
               # volume group.
-              printf -v name_suffix 's%03d-vg%03d-v%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
-              namespace="telescope-esan-${name_suffix%-v*}"
-              envsubst < "$manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
+              printf -v name_suffix 'san-%03d-group-%03d-volume-%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
+              namespace="telescope-esan-${name_suffix%-volume-*}"
+              envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
           done
 
           set -x
-          # Four files at a time, one kubectl per file. kubectl prints one line per
-          # object; its errors still reach the log.
+          # One kubectl per file, four at a time; four is untuned. kubectl prints one
+          # line per object, which is dropped; its errors still reach the log.
           find "$rendered" -name '*.yaml' -print0 \
-              | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \
+              | xargs --null --max-args 1 --max-procs 4 \
+                  kubectl apply \
+                      --server-side \
+                      --force-conflicts \
+                      --field-manager telescope-esan-static \
+                      --filename \
               > /dev/null
           # A Deployment is Available once its Pod is Ready. Its Pod may not exist yet
-          # right after the apply, so wait on the Deployments.
-          kubectl wait deployments --all-namespaces --selector "telescope-attach-generation=$generation" --for=condition=Available --timeout=2h
+          # right after the apply, so wait on the Deployments. kubectl wait gives up
+          # after 30 seconds by default. 10 Pods were Ready in about 20 seconds; two
+          # hours is an untuned allowance for 40,000.
+          kubectl wait deployments \
+              --all-namespaces \
+              --selector "telescope-attach-generation=$generation" \
+              --for=condition=Available \
+              --timeout=2h
       displayName: Create Deployments and wait for Pod Ready
     - bash: |
         set -exo pipefail
@@ -470,16 +527,23 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          kubectl create configmap telescope-esan-static-scale --namespace kube-system \
-              --from-literal diskTotal="$(DISK_TOTAL)" --from-literal attachedTotal="${{ parameters.attach_target_total }}" \
-              --dry-run=client --output yaml \
-              | kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename -
+          kubectl create configmap telescope-esan-static-scale \
+              --namespace kube-system \
+              --from-literal volumeTotal="$(VOLUME_TOTAL)" \
+              --from-literal attachedTotal="${{ parameters.attach_target_total }}" \
+              --dry-run=client \
+              --output yaml \
+              | kubectl apply \
+                  --server-side \
+                  --force-conflicts \
+                  --field-manager telescope-esan-static \
+                  --filename -
       displayName: Record scale state
 - stage: cleanup_resource_group
   displayName: Delete AKS resource group
   dependsOn:
   - create_cluster
-  - provision_disk
+  - provision_volume
   - attach_pod
   condition: and(always(), ${{ parameters.run_cleanup_resource_group }})
   jobs:
@@ -491,18 +555,21 @@ stages:
         cluster_id="${{ parameters.cluster_id }}"
         if [[ "${{ parameters.create_cluster }}" == True ]]; then
             cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
-        elif [[ "$cluster_id" == none ]]; then
-            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
-            exit 1
         fi
         echo "AKS cluster: $cluster_id"
 
-        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
-        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        # The cleanup stage deletes the resource group named in this ID, so anything
+        # but a whole AKS resource ID is rejected. Azure prints some segments in lower
+        # case (resourcegroups), hence nocasematch.
+        shopt -s nocasematch
+        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+            echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
+            exit 1
+        fi
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
       displayName: Resolve AKS cluster
     - task: AzureCLI@2
       inputs:

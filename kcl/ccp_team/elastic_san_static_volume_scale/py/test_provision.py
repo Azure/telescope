@@ -214,16 +214,14 @@ class ProvisionTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.volumes_file = Path(directory.name) / "volumes.tsv"
-        patcher = mock.patch.object(provision, "VOLUMES_FILE", self.volumes_file)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
-    def provision(self, disk_total, disk_target_total):
+    def provision(self, volume_total, volume_target_total):
         arguments = provision.parse_arguments(
             [
                 f"--cluster-id={CLUSTER_ID}",
-                f"--disk-total={disk_total}",
-                f"--disk-target-total={disk_target_total}",
+                f"--volume-total={volume_total}",
+                f"--volume-target-total={volume_target_total}",
+                f"--volumes-file={self.volumes_file}",
             ]
         )
         asyncio.run(provision.provision(self.arm, arguments))
@@ -262,7 +260,8 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(len(lines), 150)
         self.assertEqual(
             lines[149],
-            "149\ttelescope-esan-s000-vg001\ts000-vg001-v0049\ttel-esan-ba7816bf-00"
+            "149\ttelescope-esan-san-000-group-001\tsan-000-group-001-volume-0049"
+            "\ttel-esan-ba7816bf-00"
             "\tmc_rg#tel-esan-ba7816bf-00#vg-001#vol-0049"
             "\tiqn.fake:vol-0049\tfake.portal:3260",
         )
@@ -295,17 +294,15 @@ class ProvisionTest(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            self.arm.resources[next_san_id]["tags"]["telescopeSanIndex"], "1"
-        )
-        self.assertEqual(
             self.volume_lines()[-1],
-            "20049\ttelescope-esan-s001-vg000\ts001-vg000-v0049\ttel-esan-ba7816bf-01"
+            "20049\ttelescope-esan-san-001-group-000\tsan-001-group-000-volume-0049"
+            "\ttel-esan-ba7816bf-01"
             "\tmc_rg#tel-esan-ba7816bf-01#vg-000#vol-0049"
             "\tiqn.fake:vol-0049\tfake.portal:3260",
         )
 
     def test_rerun_after_a_failed_bind_keeps_volumes_that_already_exist(self):
-        # A run whose bind step failed leaves the volumes in ARM and diskTotal
+        # A run whose bind step failed leaves the volumes in ARM and volumeTotal
         # unchanged, so the next run is given the same range again.
         self.provision(0, 150)
         self.volumes_file.unlink()
@@ -340,7 +337,7 @@ class ProvisionTest(unittest.TestCase):
         # No volumes file, so the bind step has nothing to bind.
         self.assertFalse(self.volumes_file.exists())
 
-    def test_target_below_disk_total_is_rejected(self):
+    def test_target_below_volume_total_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "shrinking is not supported"):
             self.provision(150, 100)
 

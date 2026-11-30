@@ -5,9 +5,8 @@ metadata:
   name: tesan-pv-${name_suffix}
   labels:
     telescope-workload: elastic-san-static-scale
-    telescope-cluster: "${CLUSTER_LABEL}"
     telescope-volume-index: "${index}"
-    telescope-disk-generation: "${generation}"
+    telescope-volume-generation: "${generation}"
 spec:
   accessModes: [ReadWriteOnce]
   capacity:
@@ -29,6 +28,8 @@ spec:
       iqn: "${target_iqn}"
       iscsiInterface: default
       lun: "0"
+      # The value in Microsoft's static provisioning example for Azure
+      # Container Storage with Elastic SAN; not tuned here.
       numsessions: "8"
       portals: "[]"
       san: "${san_name}"
@@ -42,9 +43,8 @@ metadata:
   namespace: ${namespace}
   labels:
     telescope-workload: elastic-san-static-scale
-    telescope-cluster: "${CLUSTER_LABEL}"
     telescope-volume-index: "${index}"
-    telescope-disk-generation: "${generation}"
+    telescope-volume-generation: "${generation}"
 spec:
   accessModes: [ReadWriteOnce]
   volumeMode: Filesystem

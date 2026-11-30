@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Create the Elastic SAN volumes for one range of volume indexes.
 
-For the index range [--disk-total, --disk-target-total) this creates the SANs
-and volume groups that do not exist yet in the cluster's node resource group,
-open to the cluster's node subnets, drives every volume to Succeeded
+For the index range [--volume-total, --volume-target-total) this creates the
+SANs and volume groups that do not exist yet in the cluster's node resource
+group, open to the cluster's node subnets, drives every volume to Succeeded
 (deleting and recreating the ones ARM failed), and writes one line per volume
-to VOLUMES_FILE for the pipeline's bind step. Volumes that already exist are
+to --volumes-file for the pipeline's bind step. Volumes that already exist are
 left alone, so a failed run can be queued again with the same target.
 
 The rest of this pipeline is Bash in pipeline.k. This part is Python because
@@ -21,7 +21,6 @@ import argparse
 import asyncio
 import hashlib
 import math
-import os
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -35,17 +34,24 @@ from arm_client import ARM_ENDPOINT, ArmClient, ArmError
 
 AKS_API_VERSION = "2024-09-01"
 
-# The zone the benchmark clusters' node pools were pinned to when this
-# pipeline was written; the reason for zone 2 specifically was not recorded.
+# Every SAN is created in this zone. Which zone is arbitrary: nodes in any zone
+# of the region reach a SAN over the network.
 AVAILABILITY_ZONE = "2"
 # Base capacity sets the SAN's IOPS and throughput and costs more than
 # extended capacity, so only 3 TiB of it is bought as headroom for concurrent
 # attach and mount. Extended capacity covers the rest of the volumes' size.
 BASE_SIZE_TIB = 3
 # A round deletes Failed volumes, creates Missing ones and waits for the
-# result. The first round is the initial creation, the rest are repairs.
+# result. The first round is the initial creation, the rest are repairs: ARM
+# accepts a volume and then reports it Failed often enough to need them. In a
+# run of 100 volumes, 12 were Failed after the first round and the second
+# repaired them all. 5 is an untuned bound that ends a run nothing can repair.
 WRITE_ROUNDS = 5
+# How long one settle waits for accepted writes to finish. Untuned: the whole
+# run of 100 volumes, SAN creation included, took under 6 minutes. Volumes
+# still unsettled after it go to the next round.
 SETTLE_TIMEOUT_SECONDS = 1_800
+# Each poll costs one List call per volume group that still has pending volumes.
 SETTLE_POLL_SECONDS = 20
 
 # Volume index i lives in SAN i // 20,000, volume group i % 20,000 // 100. Every
@@ -55,9 +61,6 @@ VOLUME_GROUPS_PER_SAN = 200
 VOLUMES_PER_GROUP = 100
 VOLUMES_PER_SAN = VOLUME_GROUPS_PER_SAN * VOLUMES_PER_GROUP
 VOLUME_SIZE_GIB = 1
-
-# Read by the bind step; volumes_file_line describes the columns.
-VOLUMES_FILE = Path(os.environ.get("AGENT_TEMPDIRECTORY", ".")) / "volumes.tsv"
 
 
 @dataclass
@@ -121,16 +124,16 @@ class Volume:
 
 
 def plan_volumes(
-    cluster: Cluster, disk_total: int, disk_target_total: int
+    cluster: Cluster, volume_total: int, volume_target_total: int
 ) -> list[Volume]:
-    """One Volume per index in [disk_total, disk_target_total).
+    """One Volume per index in [volume_total, volume_target_total).
 
     Names depend only on the index, so every run maps an index to the same
     SAN, volume group and volume.
     """
     cluster_digest = hashlib.sha256(cluster.uid.encode()).hexdigest()[:8]
     volumes = []
-    for index in range(disk_total, disk_target_total):
+    for index in range(volume_total, volume_target_total):
         san_index = index // VOLUMES_PER_SAN
         san_name = f"tel-esan-{cluster_digest}-{san_index:02d}"
         san_id = (
@@ -176,23 +179,20 @@ async def ensure_parents(
     """Ensure every SAN, then every volume group, the volumes live in."""
     # 1,024 GiB per TiB; 20,000 one-GiB volumes need 20 TiB.
     total_size_tib = math.ceil(VOLUMES_PER_SAN * VOLUME_SIZE_GIB / 1_024)
-    san_indexes = {volume.san_id: volume.san_index for volume in volumes}
-    for san_id, san_index in san_indexes.items():
-        san_body = {
-            "location": cluster.location,
-            "tags": {
-                "telescopeManagedBy": "elastic-san-static-scale",
-                "telescopeClusterUid": cluster.uid,
-                "telescopeGeometry": f"{VOLUME_GROUPS_PER_SAN}x{VOLUMES_PER_GROUP}",
-                "telescopeSanIndex": str(san_index),
-            },
-            "properties": {
-                "sku": {"name": "Premium_LRS", "tier": "Premium"},
-                "baseSizeTiB": BASE_SIZE_TIB,
-                "extendedCapacitySizeTiB": total_size_tib - BASE_SIZE_TIB,
-                "availabilityZones": [AVAILABILITY_ZONE],
-            },
-        }
+    san_body = {
+        "location": cluster.location,
+        "tags": {
+            "telescopeManagedBy": "elastic-san-static-scale",
+            "telescopeClusterUid": cluster.uid,
+        },
+        "properties": {
+            "sku": {"name": "Premium_LRS", "tier": "Premium"},
+            "baseSizeTiB": BASE_SIZE_TIB,
+            "extendedCapacitySizeTiB": total_size_tib - BASE_SIZE_TIB,
+            "availabilityZones": [AVAILABILITY_ZONE],
+        },
+    }
+    for san_id in dict.fromkeys(volume.san_id for volume in volumes):
         await ensure_parent(client, san_id, san_body)
     # Only the cluster's node subnets can reach the volumes.
     group_body = {
@@ -327,11 +327,7 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
     if not target:
         raise RuntimeError(f"{volume.id} has no storage target")
     group_index = volume.index % VOLUMES_PER_SAN // VOLUMES_PER_GROUP
-    namespace = f"telescope-esan-s{volume.san_index:03d}-vg{group_index:03d}"
-    name_suffix = (
-        f"s{volume.san_index:03d}-vg{group_index:03d}"
-        f"-v{volume.index % VOLUMES_PER_GROUP:04d}"
-    )
+    group_suffix = f"san-{volume.san_index:03d}-group-{group_index:03d}"
     # The form the Elastic SAN CSI driver parses.
     volume_handle = (
         f"{cluster.node_resource_group}#{volume.san_name}"
@@ -341,8 +337,8 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
     portal = f"{target['targetPortalHostname']}:{target.get('targetPortalPort', 3260)}"
     columns = (
         str(volume.index),
-        namespace,
-        name_suffix,
+        f"telescope-esan-{group_suffix}",
+        f"{group_suffix}-volume-{volume.index % VOLUMES_PER_GROUP:04d}",
         volume.san_name,
         volume_handle,
         target["targetIqn"],
@@ -352,17 +348,17 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
 
 
 async def provision(client: ArmClient, args: argparse.Namespace) -> None:
-    if args.disk_target_total < args.disk_total:
+    if args.volume_target_total < args.volume_total:
         raise ValueError(
-            f"disk target total {args.disk_target_total} is below diskTotal "
-            f"{args.disk_total}; shrinking is not supported"
+            f"volume target total {args.volume_target_total} is below volumeTotal "
+            f"{args.volume_total}; shrinking is not supported"
         )
     async with client:
         cluster = await read_cluster(client, args.cluster_id)
-        volumes = plan_volumes(cluster, args.disk_total, args.disk_target_total)
+        volumes = plan_volumes(cluster, args.volume_total, args.volume_target_total)
         await ensure_parents(client, cluster, volumes)
         await reconcile(client, volumes, {"properties": {"sizeGiB": VOLUME_SIZE_GIB}})
-    VOLUMES_FILE.write_text(
+    args.volumes_file.write_text(
         "".join(volumes_file_line(cluster, volume) for volume in volumes)
     )
 
@@ -372,8 +368,24 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--cluster-id", required=True, help="AKS ARM resource ID")
-    parser.add_argument("--disk-total", type=int, required=True, help="first volume index to provision")
-    parser.add_argument("--disk-target-total", type=int, required=True, help="volume index to stop before")
+    parser.add_argument(
+        "--volume-total",
+        type=int,
+        required=True,
+        help="first volume index to provision",
+    )
+    parser.add_argument(
+        "--volume-target-total",
+        type=int,
+        required=True,
+        help="volume index to stop before",
+    )
+    parser.add_argument(
+        "--volumes-file",
+        type=Path,
+        required=True,
+        help="file to write, one line per volume of the range",
+    )
     return parser.parse_args(argv)
 
 
