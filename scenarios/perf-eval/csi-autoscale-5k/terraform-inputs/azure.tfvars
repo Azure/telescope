@@ -15,6 +15,10 @@ aks_config_list = [
       network_plugin      = "azure"
       network_plugin_mode = "overlay"
       pod_cidr            = "10.128.0.0/11"
+      load_balancer_profile = {
+        managed_outbound_ip_count = 32
+        outbound_ports_allocated  = 256
+      }
     }
     default_node_pool = {
       name                         = "system"

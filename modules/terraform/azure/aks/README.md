@@ -52,6 +52,11 @@ This module provisions an Azure Kubernetes Service (AKS) cluster. It allows you 
     - `network_plugin`: Network plugin used by the AKS cluster
     - `network_policy`: Network policy used by the AKS cluster
     - `outbound_type`: Outbound type used by the AKS cluster
+    - `load_balancer_profile`: Optional load-balancer outbound sizing. Omitted by
+      default to preserve existing AKS/provider behavior.
+      - `managed_outbound_ip_count`: Number of managed outbound public IPs.
+      - `outbound_ports_allocated`: SNAT ports reserved per node; use a multiple
+        of eight. Size the IP count for all nodes, including upgrade surge.
     - `pod_cidr`: Pod cidr used by the AKS cluster
     - `ebpf_data_plane`: Data plane used by the AKS cluster, default `azure`
   - `service_mesh_profile`: Istio addon profile

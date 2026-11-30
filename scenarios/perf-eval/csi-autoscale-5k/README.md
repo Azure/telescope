@@ -67,6 +67,26 @@ Three workload pools use each SKU. Equal pool counts do not enforce an equal
 node split: the autoscaler chooses pool sizes based on scheduling and capacity.
 The workload-node target remains 4,995 across all six pools.
 
+### Outbound connectivity
+
+The cluster uses load-balancer outbound connectivity with **32 managed outbound
+public IPs** and **256 SNAT ports per node**. Explicit allocation avoids shrinking
+per-node port reservations as the cluster grows, which can otherwise prevent
+CNI image downloads and leave registered nodes NotReady.
+
+Using the [AKS outbound sizing formula](https://learn.microsoft.com/en-us/azure/aks/configure-load-balancer-standard#calculate-and-verify-outbound-ports-and-ips-needed),
+`32 * 64000 / 256 = 8000` nodes can be covered by this outbound allocation.
+This covers the 5,000-node target and the configured 6,005-node pool ceiling,
+but does **not** raise the supported AKS node limit or provide node-count surge
+headroom at the full target.
+
+Before provisioning, ensure Australia East has enough Standard public-IP quota
+for 32 outbound IPs plus other usage, and account for their additional cost.
+The 256-port reservation is a starting point, not a measured guarantee for every
+connection burst. Validate per-node `UsedSnatPorts` against `AllocatedSnatPorts`
+and check `SnatConnectionCount` failures during the full ramp. Other scenarios
+that omit this profile retain their existing defaults.
+
 The [disk workload](../../../modules/python/clusterloader2/autoscale/config/disk_statefulset.yaml)
 uses a parallel StatefulSet with one `ReadWriteOnce` PVC per pod and requests
 only 10m CPU and 32 MiB memory, so CPU/memory packing is not the intended scaling

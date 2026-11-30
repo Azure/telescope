@@ -327,6 +327,10 @@ variable "aks_config_list" {
       pod_cidr            = optional(string, null)
       service_cidr        = optional(string, null)
       dns_service_ip      = optional(string, null)
+      load_balancer_profile = optional(object({
+        managed_outbound_ip_count = optional(number, null)
+        outbound_ports_allocated  = optional(number, null)
+      }))
     }))
     service_mesh_profile = optional(object({
       mode      = string
@@ -588,4 +592,3 @@ variable "disk_encryption_set_config_list" {
     error_message = "Each Disk Encryption Set config must have name 1-80 characters, and key_vault_name and key_name must be specified."
   }
 }
-
