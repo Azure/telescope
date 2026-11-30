@@ -8,9 +8,7 @@ import lib.steps.common
 
 # resolveCluster, prepareCluster and recordScaleState are in job_steps.k.
 output = ap.Pipeline {
-    pool = {
-        vmImage = "ubuntu-24.04"
-    }
+    pool = const.DEFAULT_POOL
     parameters = [
         ap.Parameter {
             name = "create_cluster"

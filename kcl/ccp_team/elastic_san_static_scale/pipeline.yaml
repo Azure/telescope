@@ -1,5 +1,4 @@
-pool:
-  vmImage: ubuntu-24.04
+pool: AKS-Telescope-Airlock
 parameters:
 - name: create_cluster
   displayName: Create the AKS cluster first (cluster_id is ignored)
