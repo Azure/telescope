@@ -37,6 +37,7 @@ stages:
           topology: k8s-os-disk
           engine: fio
           engine_input:
+            fio_image: telescope.azurecr.io/perf-eval/fio:3.40
             fio_command_array:
               - "4k|32|randread|180|1|10G"
               - "4k|32|randwrite|180|1|10G"
@@ -76,6 +77,7 @@ stages:
           topology: k8s-os-disk
           engine: fio
           engine_input:
+            fio_image: telescope.azurecr.io/perf-eval/fio:3.40
             fio_command_array:
               - "4k|32|randread|180|1|10G"
               - "4k|32|randwrite|180|1|10G"
@@ -113,6 +115,7 @@ stages:
           topology: k8s-os-disk
           engine: fio
           engine_input:
+            fio_image: 891516228446.dkr.ecr.us-west-2.amazonaws.com/telescope-benchmarks:fio-3.40
             fio_command_array:
               - "4k|32|randread|180|1|10G"
               - "4k|32|randwrite|180|1|10G"
@@ -122,7 +125,6 @@ stages:
             m7i.4xlarge:
               k8s_machine_type: m7i.4xlarge
               storage_name: os-disk
-              fio_image: 891516228446.dkr.ecr.us-west-2.amazonaws.com/telescope-benchmarks:fio-3.40
               desired_nodes: 3
           max_parallel: 1
           timeout_in_minutes: 120

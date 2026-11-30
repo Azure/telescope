@@ -1,10 +1,11 @@
 import unittest
 import json
+import subprocess
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock, mock_open
 # Mock kubernetes config before importing
 with patch('kubernetes.config.load_kube_config'):
-    from fio.fio import validate, execute, collect, main
+    from fio.fio import validate, execute, collect, main, _run_job_manifest
 
 class TestFio(unittest.TestCase):
     def setUp(self):
@@ -23,7 +24,6 @@ class TestFio(unittest.TestCase):
     @patch("fio.fio.os.makedirs")
     @patch("subprocess.run")
     @patch("builtins.open", new_callable=mock_open)
-    @patch.dict("os.environ", FIO_IMAGE="example.registry/fio:3.40")
     def test_execute_success(
         self, mock_open_file, mock_run, mock_makedirs, mock_yaml_dump, mock_k8s_client
     ):
@@ -65,6 +65,7 @@ class TestFio(unittest.TestCase):
             storage_name,
             kustomize_dir,
             result_dir,
+            image="example.registry/fio:3.40",
         )
 
         # Verify the yaml patch was written (once per node)
@@ -72,18 +73,11 @@ class TestFio(unittest.TestCase):
         job_patch = mock_yaml_dump.call_args.args[0]
         self.assertEqual(job_patch["spec"]["template"]["spec"]["containers"][0]["image"], "example.registry/fio:3.40")
 
-        # Verify subprocess.run was called twice (create and delete commands)
-        self.assertEqual(mock_run.call_count, 2)
-
-        # Verify the create command
-        create_call = mock_run.call_args_list[0]
-        self.assertTrue("kustomize build" in create_call[0][0])
-        self.assertTrue("kubectl apply" in create_call[0][0])
-
-        # Verify the delete command
-        delete_call = mock_run.call_args_list[1]
-        self.assertTrue("kustomize build" in delete_call[0][0])
-        self.assertTrue("kubectl delete" in delete_call[0][0])
+        render = ["kubectl", "kustomize", "/tmp/kustomize/overlays/fio/deployment"]
+        self.assertEqual([call.args[0] for call in mock_run.call_args_list], [
+            render, ["envsubst"], ["kubectl", "apply", "-f", "-"],
+            render, ["envsubst"], ["kubectl", "delete", "-f", "-"],
+        ])
 
         # Verify the result directory was created
         mock_makedirs.assert_called_once_with(result_dir, exist_ok=True)
@@ -135,9 +129,21 @@ class TestFio(unittest.TestCase):
                 storage_name,
                 kustomize_dir,
                 result_dir,
+                image="example.registry/fio:3.40",
             )
 
         self.assertEqual(str(context.exception), "No ready and schedulable nodes found with label 'fio-dedicated=true'.")
+
+    def test_execute_rejects_empty_image(self):
+        with self.assertRaisesRegex(ValueError, "non-empty Fio container image"):
+            execute("4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results", " ")
+
+    @patch("subprocess.run")
+    def test_render_failure_stops_before_apply(self, mock_run):
+        mock_run.side_effect = subprocess.CalledProcessError(1, ["kubectl", "kustomize", "overlay"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            _run_job_manifest("apply", "overlay", "fio-0")
+        mock_run.assert_called_once_with(["kubectl", "kustomize", "overlay"], stdout=subprocess.PIPE, check=True)
 
     @patch("fio.fio.KUBERNETES_CLIENT")
     @patch("fio.fio.yaml.dump")
@@ -180,11 +186,12 @@ class TestFio(unittest.TestCase):
             storage_name,
             kustomize_dir,
             result_dir,
+            image="example.registry/fio:3.40",
         )
 
         # The function should still create the job and patch file
         mock_yaml_dump.assert_called_once()
-        self.assertEqual(mock_run.call_count, 1)  # only create command, delete is skipped due to no pods
+        self.assertEqual(mock_run.call_args.args[0], ["kubectl", "apply", "-f", "-"])
 
     @patch('builtins.open', new_callable=mock_open)
     @patch('fio.fio.datetime')
@@ -330,13 +337,14 @@ class TestFio(unittest.TestCase):
         mock_args.file_size = "10G"
         mock_args.storage_name = "fio"
         mock_args.kustomize_dir = "/tmp/kustomize"
+        mock_args.image = "example.registry/fio:3.40"
         mock_args.result_dir = "/tmp/results"
         mock_parse_args.return_value = mock_args
 
         main()
 
         mock_execute.assert_called_once_with(
-            "4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results"
+            "4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results", "example.registry/fio:3.40"
         )
 
     @patch("argparse.ArgumentParser.parse_args")

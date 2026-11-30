@@ -27,6 +27,7 @@ stages:
           topology: k8s-os-disk
           engine: fio
           engine_input:
+            fio_image: telescope.azurecr.io/perf-eval/fio:3.40
             fio_command_array:
               - "128k|16|write|600|16|32G"
               - "128k|16|read|600|16|32G"
