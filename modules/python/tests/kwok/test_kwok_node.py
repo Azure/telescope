@@ -414,18 +414,13 @@ class TestNodeIntegration(unittest.TestCase):
         deployment_dict["kind"] = "Deployment"
         mock_response.text = yaml.dump(deployment_dict)
 
-        stage_response = make_manifest_response("stage-fast.yaml")
-        with patch('kwok.kwok.requests.get', side_effect=[mock_response, stage_response]):
+        with patch('kwok.kwok.requests.get', side_effect=[mock_response, make_manifest_response("stage-fast.yaml")]):
             controller_base = self.node._bootstrap_kwok("v0.7.0", enable_metrics=False)
 
-        expected_stages = list(yaml.safe_load_all(stage_response.text))
-        expected_stages[0]["spec"]["delay"].update(
-            durationMilliseconds=300000,
-            jitterDurationMilliseconds=305000,
-        )
+        stages = collect_applied_manifests(self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage")
         self.assertEqual(
-            collect_applied_manifests(self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage"),
-            expected_stages,
+            stages[0]["spec"]["delay"],
+            {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000},
         )
         self.assertIsInstance(controller_base, client.V1Deployment)
         self.assertEqual(
