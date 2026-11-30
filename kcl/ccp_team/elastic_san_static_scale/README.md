@@ -57,7 +57,7 @@ the later stages use it instead of `cluster_id`:
   service endpoint;
 - Microsoft Entra ID authentication with Azure RBAC and no local accounts, which the
   subscription requires;
-- 10 `Standard_D16ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods;
+- 10 `Standard_D8ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods;
 - Azure Container Storage with Elastic SAN, with the memory limits of the CSI sidecars raised.
 
 The **Resolve AKS cluster** step of every job logs the cluster's resource ID. To keep working on

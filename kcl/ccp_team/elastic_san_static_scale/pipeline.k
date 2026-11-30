@@ -92,7 +92,7 @@ az aks create \\
     --network-plugin-mode overlay \\
     --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)" \\
     --node-count 10 \\
-    --node-vm-size Standard_D16ds_v6 \\
+    --node-vm-size Standard_D8ds_v6 \\
     --max-pods 250 \\
     --enable-azure-container-storage elasticSan
 """)
