@@ -1,112 +1,72 @@
-name: Elastic SAN Static Scale
-pool: AKS-Telescope-Airlock
-trigger: none
+pool:
+  vmImage: ubuntu-24.04
 parameters:
+- name: create_cluster
+  displayName: Create the AKS cluster first (cluster_id is ignored)
+  type: boolean
+  default: false
 - name: cluster_id
   displayName: Existing AKS ARM resource ID
   type: string
   default: none
-- name: run_provision
-  displayName: Run static volume provisioning
+- name: run_provision_disk
+  displayName: Provision disks and bind PV/PVCs
   type: boolean
   default: false
-- name: run_repair
-  displayName: Repair failed managed volumes
+- name: run_attach_pod
+  displayName: Create Deployments and attach Pods
   type: boolean
   default: false
-- name: repair_scope
-  displayName: Volumes eligible for repair
-  type: string
-  default: all_managed
-  values:
-  - this_run
-  - all_managed
-- name: run_attach
-  displayName: Attach currently unattached managed volumes
+- name: run_cleanup_resource_group
+  displayName: Delete the AKS resource group after the run
   type: boolean
   default: false
-- name: run_delete
-  displayName: Delete the SANs and volumes created by this run's provisioning
-  type: boolean
-  default: false
-- name: target_total_volumes
-  displayName: Desired total ESAN volumes (existing cluster plus managed SANs)
+- name: disk_target_total
+  displayName: Desired total Bound Elastic SAN disks
   type: number
   default: 40000
-- name: volume_groups_per_san
-  displayName: Volume groups per new SAN
+- name: attach_target_total
+  displayName: Desired total attached Deployment Pods
   type: number
-  default: 200
-- name: volumes_per_group
-  displayName: Volumes per volume group
-  type: number
-  default: 100
-- name: volume_size_gib
-  displayName: Volume size (GiB)
-  type: number
-  default: 1
-- name: base_size_tib
-  displayName: New SAN base capacity (TiB)
-  type: number
-  default: 3
-- name: extended_size_tib
-  displayName: New SAN extended capacity (TiB)
-  type: number
-  default: 17
-- name: availability_zone
-  displayName: New SAN availability zone (empty disables zonal placement)
-  type: string
-  default: '2'
-- name: max_volume_writes_per_hour
-  displayName: Client-side Elastic SAN write budget per rolling hour
-  type: number
-  default: 3000
-- name: max_volume_writes_per_burst
-  displayName: Client-side Elastic SAN writes allowed per burst window
-  type: number
-  default: 20
-- name: burst_window_seconds
-  displayName: Burst window length in seconds for the write limiter
-  type: number
-  default: 1.1
-- name: attach_limit
-  displayName: Successful managed volumes to attach (0 means all)
-  type: number
-  default: 0
-- name: include_san_names
-  displayName: Also attach an extra SAN by name (e.g. experiment SAN; 'none' to skip)
-  type: string
-  default: none
-- name: pods_per_node
-  displayName: Attachment Pods per node
-  type: number
-  default: 150
-- name: pod_image
-  displayName: Attachment Pod image
-  type: string
-  default: ghcr.io/openclaw/openclaw:latest
-- name: pod_cpu_request
-  displayName: Attachment Pod CPU request
-  type: string
-  default: '300m'
-- name: pod_memory_request
-  displayName: Attachment Pod memory request
-  type: string
-  default: '32Mi'
-- name: attach_timeout_seconds
-  displayName: Attachment readiness timeout
-  type: number
-  default: 14400
+  default: 40000
 stages:
-- stage: validate_cluster
-  displayName: Validate existing AKS cluster
+- stage: create_cluster
+  displayName: Create AKS cluster
+  condition: and(succeeded(), ${{ parameters.create_cluster }})
   jobs:
-  - job: resolve_cluster
-    displayName: Resolve cluster resourceUid
-    timeoutInMinutes: 15
+  - job: create
+    displayName: Create AKS cluster with Elastic SAN
     steps:
-    - bash: mkdir -p '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete'
-      displayName: Prepare result directories
+    - bash: |
+        cluster_id="${{ parameters.cluster_id }}"
+        if [[ "${{ parameters.create_cluster }}" == True ]]; then
+            cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
+        elif [[ "$cluster_id" == none ]]; then
+            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
+            exit 1
+        fi
+        echo "AKS cluster: $cluster_id"
+
+        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+      displayName: Resolve AKS cluster
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |+
+          set -exo pipefail
+          az group create \
+            --name "$(CLUSTER_RESOURCE_GROUP)" \
+            --location "southeastasia" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
+
+      displayName: Create resource group in southeastasia ($(CLUSTER_SUBSCRIPTION))
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -114,77 +74,144 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-          resolve_cluster() {
-              local cluster_id="$1"
-              local output="$2"
-              local cluster_id_lower
-              local arm_subscription
-              local cluster_name
-              local resource_group
-              local raw
-
-              if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-                  echo "cluster_id must be a full AKS ARM resource ID" >&2
-                  return 1
-              fi
-
-              raw=$(mktemp)
-              cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-              if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-                  echo "invalid AKS ARM resource ID: $cluster_id" >&2
-                  rm -f "$raw"
-                  return 1
-              fi
-              arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-              resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-              cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-              az account set --subscription "$arm_subscription"
-              az aks show \
-                  --subscription "$arm_subscription" \
-                  --resource-group "$resource_group" \
-                  --name "$cluster_name" \
-                  -o json > "$raw"
-
-              jq --arg subscription_id "$arm_subscription" '{
-                  subscription_id: $subscription_id,
-                  name: .name,
-                  resource_group: .resourceGroup,
-                  node_resource_group: .nodeResourceGroup,
-                  location: .location,
-                  resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-                  subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-              }' "$raw" > "${output}.tmp"
-              mv "${output}.tmp" "$output"
-              rm -f "$raw"
-          }
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve"
-          resolve_cluster \
-              "$PARAM_CLUSTER_ID" \
-              "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve/cluster.json"
-          cat "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve/cluster.json"
-      displayName: Resolve existing cluster
-      env:
-        PARAM_CLUSTER_ID: ${{ parameters.cluster_id }}
-    - task: PublishPipelineArtifact@1
+          az network vnet create \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --name "aks-vnet" \
+            --address-prefixes 10.224.0.0/12 \
+            --subscription "$(CLUSTER_SUBSCRIPTION)"
+      displayName: Create VNet aks-vnet
+    - task: AzureCLI@2
       inputs:
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve
-        artifact: elastic-san-resolve
-      condition: always()
-      displayName: Publish elastic-san-resolve results
-- stage: provision
-  displayName: Static Elastic SAN provision
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az network vnet subnet create \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --vnet-name "aks-vnet" \
+            --name "nodes" \
+            --address-prefixes 10.224.0.0/20 \
+            --subscription "$(CLUSTER_SUBSCRIPTION)"
+
+          SUBNET_ID=$(az network vnet subnet show \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --vnet-name "aks-vnet" \
+            --name "nodes" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
+            --query id -o tsv)
+          echo "##vso[task.setvariable variable=NODES_SUBNET_ID;isOutput=true]$SUBNET_ID"
+      displayName: Create subnet nodes
+      name: createSubnet_nodes
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az extension add \
+              --upgrade \
+              --name k8s-extension
+
+          # A volume group admits a subnet only through its Storage service endpoint.
+          az network vnet subnet update \
+              --ids "$(createSubnet_nodes.NODES_SUBNET_ID)" \
+              --service-endpoints Microsoft.Storage
+
+          # The subscription requires clusters to authenticate with Microsoft Entra ID.
+          # 10 nodes of 250 Pods hold 2,500 attached Pods.
+          az aks create \
+              --name "$(CLUSTER_NAME)" \
+              --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+              --subscription "$(CLUSTER_SUBSCRIPTION)" \
+              --tier standard \
+              --enable-aad \
+              --enable-azure-rbac \
+              --disable-local-accounts \
+              --generate-ssh-keys \
+              --network-plugin azure \
+              --network-plugin-mode overlay \
+              --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)" \
+              --node-count 10 \
+              --node-vm-size Standard_D16ds_v6 \
+              --max-pods 250 \
+              --enable-azure-container-storage elasticSan
+      displayName: Create AKS cluster
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          # The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
+          # are in the node resource group.
+          read -r kubelet_object_id node_resource_group <<< "$(az aks show \
+              --name "$(CLUSTER_NAME)" \
+              --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+              --subscription "$(CLUSTER_SUBSCRIPTION)" \
+              --query "join(' ', [identityProfile.kubeletidentity.objectId, nodeResourceGroup])" \
+              --output tsv)"
+          az role assignment create \
+              --assignee-object-id "$kubelet_object_id" \
+              --assignee-principal-type ServicePrincipal \
+              --role "Azure Container Storage Operator" \
+              --scope "/subscriptions/$(CLUSTER_SUBSCRIPTION)/resourceGroups/$node_resource_group"
+      displayName: Let the CSI driver use the Elastic SANs
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az extension add \
+              --upgrade \
+              --name k8s-extension
+
+          # With their default memory limits the CSI sidecars are OOM-killed once the
+          # cluster has tens of thousands of volumes, and Pods stop attaching.
+          az k8s-extension update \
+              --cluster-type managedClusters \
+              --cluster-name "$(CLUSTER_NAME)" \
+              --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+              --subscription "$(CLUSTER_SUBSCRIPTION)" \
+              --name acstor \
+              --yes \
+              --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiAttacher.limits.memory=2Gi \
+              --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiProvisioner.limits.memory=2Gi \
+              --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiResizer.limits.memory=4Gi
+      displayName: Raise CSI sidecar memory limits
+- stage: provision_disk
+  displayName: Provision disks
   dependsOn:
-  - validate_cluster
-  condition: and(succeeded(), ${{ parameters.run_provision }})
+  - create_cluster
+  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_provision_disk }})
   jobs:
-  - job: provision_static_volumes
-    displayName: Provision static volumes
+  - job: provision
+    displayName: Provision disks and bind PV/PVCs
     timeoutInMinutes: 2880
     steps:
-    - bash: mkdir -p '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete'
-      displayName: Prepare result directories
+    - bash: |
+        cluster_id="${{ parameters.cluster_id }}"
+        if [[ "${{ parameters.create_cluster }}" == True ]]; then
+            cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
+        elif [[ "$cluster_id" == none ]]; then
+            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
+            exit 1
+        fi
+        echo "AKS cluster: $cluster_id"
+
+        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+      displayName: Resolve AKS cluster
+    - task: KubeloginInstaller@0
+      displayName: Install kubelogin
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -192,71 +219,21 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-          resolve_cluster() {
-              local cluster_id="$1"
-              local output="$2"
-              local cluster_id_lower
-              local arm_subscription
-              local cluster_name
-              local resource_group
-              local raw
-
-              if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-                  echo "cluster_id must be a full AKS ARM resource ID" >&2
-                  return 1
-              fi
-
-              raw=$(mktemp)
-              cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-              if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-                  echo "invalid AKS ARM resource ID: $cluster_id" >&2
-                  rm -f "$raw"
-                  return 1
-              fi
-              arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-              resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-              cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-              az account set --subscription "$arm_subscription"
-              az aks show \
-                  --subscription "$arm_subscription" \
-                  --resource-group "$resource_group" \
-                  --name "$cluster_name" \
-                  -o json > "$raw"
-
-              jq --arg subscription_id "$arm_subscription" '{
-                  subscription_id: $subscription_id,
-                  name: .name,
-                  resource_group: .resourceGroup,
-                  node_resource_group: .nodeResourceGroup,
-                  location: .location,
-                  resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-                  subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-              }' "$raw" > "${output}.tmp"
-              mv "${output}.tmp" "$output"
-              rm -f "$raw"
-          }
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision" "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach"
-          resolve_cluster \
-              "$PARAM_CLUSTER_ID" \
-              "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json"
-          CLUSTER_NAME=$(jq -r .name "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_RG=$(jq -r .resource_group "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_SUBSCRIPTION=$(jq -r .subscription_id "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
           az aks get-credentials \
-              --subscription "$CLUSTER_SUBSCRIPTION" \
-              --resource-group "$CLUSTER_RG" \
-              --name "$CLUSTER_NAME" \
-              --file "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
+            --name "$(CLUSTER_NAME)" \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
             --overwrite-existing
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps"
-          python3 -m pip install --disable-pip-version-check \
-              --target "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" \
-            -r "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/requirements.txt"
-      displayName: Prepare cluster access and Python
-      env:
-        PARAM_CLUSTER_ID: ${{ parameters.cluster_id }}
+      displayName: Get credentials for $(CLUSTER_NAME)
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |-
+          set -exo pipefail
+          kubelogin convert-kubeconfig -l azurecli
+      displayName: Convert kubeconfig for Azure CLI login
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -264,68 +241,132 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
+          cluster_uid=$(az aks show --name "$(CLUSTER_NAME)" --resource-group "$(CLUSTER_RESOURCE_GROUP)" --subscription "$(CLUSTER_SUBSCRIPTION)" --query resourceUid --output tsv)
+          # No ConfigMap yet means nothing was provisioned here: both totals are 0.
+          read -r disk_total attached_total <<< "$(kubectl get configmap telescope-esan-static-scale --namespace kube-system --ignore-not-found --output jsonpath='{.data.diskTotal} {.data.attachedTotal}')"
 
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision"
-          PYTHONPATH="$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/provision.py" \
-              --cluster-info "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json" \
-              --san-prefix "tel-esan" \
-              --target-total-volumes "$PARAM_TARGET_TOTAL_VOLUMES" \
-              --volume-groups-per-san "$PARAM_VOLUME_GROUPS_PER_SAN" \
-              --volumes-per-group "$PARAM_VOLUMES_PER_GROUP" \
-              --volume-size-gib "$PARAM_VOLUME_SIZE_GIB" \
-              --base-size-tib "$PARAM_BASE_SIZE_TIB" \
-              --extended-size-tib "$PARAM_EXTENDED_SIZE_TIB" \
-              --availability-zone "$PARAM_AVAILABILITY_ZONE" \
-              --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \
-              --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \
-              --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \
-              --batch-size "100" \
-              --batch-delay-seconds "1" \
-              --validation-timeout-seconds "1800" \
-              --kubeconfig "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-              --results-dir "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision" \
-              2>&1 | tee "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision/run.log"
-      displayName: Plan or provision static volumes
-      env:
-        PARAM_TARGET_TOTAL_VOLUMES: ${{ parameters.target_total_volumes }}
-        PARAM_VOLUME_GROUPS_PER_SAN: ${{ parameters.volume_groups_per_san }}
-        PARAM_VOLUMES_PER_GROUP: ${{ parameters.volumes_per_group }}
-        PARAM_VOLUME_SIZE_GIB: ${{ parameters.volume_size_gib }}
-        PARAM_BASE_SIZE_TIB: ${{ parameters.base_size_tib }}
-        PARAM_EXTENDED_SIZE_TIB: ${{ parameters.extended_size_tib }}
-        PARAM_AVAILABILITY_ZONE: ${{ parameters.availability_zone }}
-        PARAM_MAX_VOLUME_WRITES_PER_HOUR: ${{ parameters.max_volume_writes_per_hour }}
-        PARAM_MAX_VOLUME_WRITES_PER_BURST: ${{ parameters.max_volume_writes_per_burst }}
-        PARAM_BURST_WINDOW_SECONDS: ${{ parameters.burst_window_seconds }}
-    - task: PublishPipelineArtifact@1
+          # xtrace would print each logging command a second time.
+          set +x
+          echo "##vso[task.setvariable variable=CLUSTER_LABEL]$(printf '%s' "$cluster_uid" | sha256sum | cut --characters 1-12)"
+          echo "##vso[task.setvariable variable=DISK_TOTAL]${disk_total:-0}"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${attached_total:-0}"
+      displayName: Read cluster and scale state
+    - bash: |
+        python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \
+            --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/requirements.txt"
+      displayName: Install Python dependencies
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "PROVISION_START_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=PROVISION_START_TIME]$TIMESTAMP"
+      displayName: Record current time as PROVISION_START_TIME
+    - task: AzureCLI@2
       inputs:
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision
-        artifact: elastic-san-provision
-      condition: always()
-      displayName: Publish elastic-san-provision results
-    - bash: rm -f '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig'
-      condition: always()
-      displayName: Remove generated kubeconfig
-- stage: repair
-  displayName: Repair failed Elastic SAN volumes
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/provision.py" \
+              --cluster-id "$(CLUSTER_ID)" \
+              --disk-total "$(DISK_TOTAL)" \
+              --disk-target-total ${{ parameters.disk_target_total }}
+      displayName: Provision Elastic SAN volumes
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "BIND_START_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=BIND_START_TIME]$TIMESTAMP"
+      displayName: Record current time as BIND_START_TIME
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          # Written by provision.py; its volumes_file_line describes the columns.
+          volumes_file="$(Agent.TempDirectory)/volumes.tsv"
+          if [[ ! -s "$volumes_file" ]]; then
+              echo "No new volumes to bind"
+              exit 0
+          fi
+
+          # One trace line per command would bury the log under the per-volume loop.
+          set +x
+          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+          # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
+          rendered="$(Agent.TempDirectory)/rendered"
+          mkdir "$rendered"
+          # Selects exactly the claims this run adds.
+          export generation="i$(DISK_TOTAL)-to-${{ parameters.disk_target_total }}"
+          export index namespace name_suffix san_name volume_handle target_iqn target_portal
+          while IFS=$'\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
+              # The namespace goes first in its file, so one apply creates it before the
+              # claims in it.
+              if [[ ! -e "$rendered/$namespace.yaml" ]]; then
+                  kubectl create namespace "$namespace" --dry-run=client --output yaml > "$rendered/$namespace.yaml"
+              fi
+              envsubst < "$manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
+          done < "$volumes_file"
+
+          set -x
+          # Four files at a time, one kubectl per file. kubectl prints one line per
+          # object; its errors still reach the log.
+          find "$rendered" -name '*.yaml' -print0 \
+              | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \
+              > /dev/null
+          kubectl wait persistentvolumeclaims --all-namespaces --selector "telescope-disk-generation=$generation" --for=jsonpath='{.status.phase}'=Bound --timeout=1h
+      displayName: Bind PV/PVCs
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "BIND_END_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=BIND_END_TIME]$TIMESTAMP"
+      displayName: Record current time as BIND_END_TIME
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          kubectl create configmap telescope-esan-static-scale --namespace kube-system \
+              --from-literal diskTotal="${{ parameters.disk_target_total }}" --from-literal attachedTotal="$(ATTACHED_TOTAL)" \
+              --dry-run=client --output yaml \
+              | kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename -
+      displayName: Record scale state
+- stage: attach_pod
+  displayName: Attach Pods
   dependsOn:
-  - validate_cluster
-  - provision
-  condition: and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_repair }})
+  - create_cluster
+  - provision_disk
+  condition: and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_disk.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_attach_pod }})
   jobs:
-  - job: repair_failed_volumes
-    displayName: Repair failed managed volumes
+  - job: attach
+    displayName: Create Deployments and wait for Pod Ready
     timeoutInMinutes: 2880
     steps:
-    - bash: mkdir -p '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete'
-      displayName: Prepare result directories
-    - task: DownloadPipelineArtifact@2
-      inputs:
-        buildType: current
-        artifactName: elastic-san-provision
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision
-      condition: and(succeeded(), eq('${{ parameters.repair_scope }}', 'this_run'))
-      displayName: Download this run's provision manifest
+    - bash: |
+        cluster_id="${{ parameters.cluster_id }}"
+        if [[ "${{ parameters.create_cluster }}" == True ]]; then
+            cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
+        elif [[ "$cluster_id" == none ]]; then
+            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
+            exit 1
+        fi
+        echo "AKS cluster: $cluster_id"
+
+        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+      displayName: Resolve AKS cluster
+    - task: KubeloginInstaller@0
+      displayName: Install kubelogin
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -333,71 +374,21 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-          resolve_cluster() {
-              local cluster_id="$1"
-              local output="$2"
-              local cluster_id_lower
-              local arm_subscription
-              local cluster_name
-              local resource_group
-              local raw
-
-              if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-                  echo "cluster_id must be a full AKS ARM resource ID" >&2
-                  return 1
-              fi
-
-              raw=$(mktemp)
-              cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-              if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-                  echo "invalid AKS ARM resource ID: $cluster_id" >&2
-                  rm -f "$raw"
-                  return 1
-              fi
-              arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-              resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-              cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-              az account set --subscription "$arm_subscription"
-              az aks show \
-                  --subscription "$arm_subscription" \
-                  --resource-group "$resource_group" \
-                  --name "$cluster_name" \
-                  -o json > "$raw"
-
-              jq --arg subscription_id "$arm_subscription" '{
-                  subscription_id: $subscription_id,
-                  name: .name,
-                  resource_group: .resourceGroup,
-                  node_resource_group: .nodeResourceGroup,
-                  location: .location,
-                  resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-                  subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-              }' "$raw" > "${output}.tmp"
-              mv "${output}.tmp" "$output"
-              rm -f "$raw"
-          }
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision" "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach"
-          resolve_cluster \
-              "$PARAM_CLUSTER_ID" \
-              "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json"
-          CLUSTER_NAME=$(jq -r .name "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_RG=$(jq -r .resource_group "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_SUBSCRIPTION=$(jq -r .subscription_id "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
           az aks get-credentials \
-              --subscription "$CLUSTER_SUBSCRIPTION" \
-              --resource-group "$CLUSTER_RG" \
-              --name "$CLUSTER_NAME" \
-              --file "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
+            --name "$(CLUSTER_NAME)" \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
             --overwrite-existing
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps"
-          python3 -m pip install --disable-pip-version-check \
-              --target "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" \
-            -r "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/requirements.txt"
-      displayName: Prepare cluster access and Python
-      env:
-        PARAM_CLUSTER_ID: ${{ parameters.cluster_id }}
+      displayName: Get credentials for $(CLUSTER_NAME)
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |-
+          set -exo pipefail
+          kubelogin convert-kubeconfig -l azurecli
+      displayName: Convert kubeconfig for Azure CLI login
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -405,206 +396,114 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
+          cluster_uid=$(az aks show --name "$(CLUSTER_NAME)" --resource-group "$(CLUSTER_RESOURCE_GROUP)" --subscription "$(CLUSTER_SUBSCRIPTION)" --query resourceUid --output tsv)
+          # No ConfigMap yet means nothing was provisioned here: both totals are 0.
+          read -r disk_total attached_total <<< "$(kubectl get configmap telescope-esan-static-scale --namespace kube-system --ignore-not-found --output jsonpath='{.data.diskTotal} {.data.attachedTotal}')"
 
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair"
-          scope_args=()
-          if [ "$PARAM_REPAIR_SCOPE" = "this_run" ]; then
-              provision_manifest="$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision/provision-volumes.csv"
-              if [ ! -f "$provision_manifest" ]; then
-                  echo "repair_scope=this_run requires this pipeline run's provision-volumes.csv" >&2
-                  exit 1
-              fi
-              scope_args+=(--provision-volumes "$provision_manifest")
-          elif [ "$PARAM_REPAIR_SCOPE" != "all_managed" ]; then
-              echo "unsupported repair_scope: $PARAM_REPAIR_SCOPE" >&2
+          # xtrace would print each logging command a second time.
+          set +x
+          echo "##vso[task.setvariable variable=CLUSTER_LABEL]$(printf '%s' "$cluster_uid" | sha256sum | cut --characters 1-12)"
+          echo "##vso[task.setvariable variable=DISK_TOTAL]${disk_total:-0}"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${attached_total:-0}"
+      displayName: Read cluster and scale state
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "ATTACH_START_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=ATTACH_START_TIME]$TIMESTAMP"
+      displayName: Record current time as ATTACH_START_TIME
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          attach_target_total=${{ parameters.attach_target_total }}
+          if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(DISK_TOTAL) )); then
+              echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and diskTotal $(DISK_TOTAL)" >&2
               exit 1
           fi
-          PYTHONPATH="$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/repair.py" \
-              --cluster-info "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json" \
-              --kubeconfig "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-              --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \
-              --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \
-              --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \
-              --target-total-volumes "$PARAM_TARGET_TOTAL_VOLUMES" \
-              --volume-groups-per-san "$PARAM_VOLUME_GROUPS_PER_SAN" \
-              --volumes-per-group "$PARAM_VOLUMES_PER_GROUP" \
-              --volume-size-gib "$PARAM_VOLUME_SIZE_GIB" \
-              "${scope_args[@]}" \
-              --results-dir "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair" \
-              2>&1 | tee "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair/run.log"
-      displayName: Repair failed static volumes
-      env:
-        PARAM_MAX_VOLUME_WRITES_PER_HOUR: ${{ parameters.max_volume_writes_per_hour }}
-        PARAM_MAX_VOLUME_WRITES_PER_BURST: ${{ parameters.max_volume_writes_per_burst }}
-        PARAM_BURST_WINDOW_SECONDS: ${{ parameters.burst_window_seconds }}
-        PARAM_REPAIR_SCOPE: ${{ parameters.repair_scope }}
-        PARAM_TARGET_TOTAL_VOLUMES: ${{ parameters.target_total_volumes }}
-        PARAM_VOLUME_GROUPS_PER_SAN: ${{ parameters.volume_groups_per_san }}
-        PARAM_VOLUMES_PER_GROUP: ${{ parameters.volumes_per_group }}
-        PARAM_VOLUME_SIZE_GIB: ${{ parameters.volume_size_gib }}
-    - task: PublishPipelineArtifact@1
-      inputs:
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair
-        artifact: elastic-san-repair
-      condition: always()
-      displayName: Publish elastic-san-repair results
-    - bash: rm -f '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig'
-      condition: always()
-      displayName: Remove generated kubeconfig
-- stage: attach
-  displayName: Create PV/PVC and attach Pods
-  dependsOn:
-  - validate_cluster
-  - provision
-  - repair
-  condition: and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.repair.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_attach }})
-  jobs:
-  - job: attach_static_volumes
-    displayName: Attach successful static volumes
-    timeoutInMinutes: 1440
-    steps:
-    - bash: mkdir -p '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete'
-      displayName: Prepare result directories
-    - task: AzureCLI@2
-      inputs:
-        azureSubscription: Azure-for-Telescope-internal
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -exo pipefail
-
-          resolve_cluster() {
-              local cluster_id="$1"
-              local output="$2"
-              local cluster_id_lower
-              local arm_subscription
-              local cluster_name
-              local resource_group
-              local raw
-
-              if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-                  echo "cluster_id must be a full AKS ARM resource ID" >&2
-                  return 1
-              fi
-
-              raw=$(mktemp)
-              cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-              if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-                  echo "invalid AKS ARM resource ID: $cluster_id" >&2
-                  rm -f "$raw"
-                  return 1
-              fi
-              arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-              resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-              cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-              az account set --subscription "$arm_subscription"
-              az aks show \
-                  --subscription "$arm_subscription" \
-                  --resource-group "$resource_group" \
-                  --name "$cluster_name" \
-                  -o json > "$raw"
-
-              jq --arg subscription_id "$arm_subscription" '{
-                  subscription_id: $subscription_id,
-                  name: .name,
-                  resource_group: .resourceGroup,
-                  node_resource_group: .nodeResourceGroup,
-                  location: .location,
-                  resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-                  subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-              }' "$raw" > "${output}.tmp"
-              mv "${output}.tmp" "$output"
-              rm -f "$raw"
-          }
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision" "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach"
-          resolve_cluster \
-              "$PARAM_CLUSTER_ID" \
-              "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json"
-          CLUSTER_NAME=$(jq -r .name "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_RG=$(jq -r .resource_group "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_SUBSCRIPTION=$(jq -r .subscription_id "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          az aks get-credentials \
-              --subscription "$CLUSTER_SUBSCRIPTION" \
-              --resource-group "$CLUSTER_RG" \
-              --name "$CLUSTER_NAME" \
-              --file "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-            --overwrite-existing
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps"
-          python3 -m pip install --disable-pip-version-check \
-              --target "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" \
-            -r "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/requirements.txt"
-      displayName: Prepare cluster access and Python
-      env:
-        PARAM_CLUSTER_ID: ${{ parameters.cluster_id }}
-    - task: AzureCLI@2
-      inputs:
-        azureSubscription: Azure-for-Telescope-internal
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -exo pipefail
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach"
-          include_args=""
-          if [ -n "$PARAM_INCLUDE_SAN_NAMES" ] && [ "$PARAM_INCLUDE_SAN_NAMES" != "none" ]; then
-            include_args="--include-san-name $PARAM_INCLUDE_SAN_NAMES"
+          if (( attach_target_total == $(ATTACHED_TOTAL) )); then
+              echo "No new Pods to attach"
+              exit 0
           fi
-          PYTHONPATH="$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/attach.py" \
-              --cluster-info "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json" \
-              --kubeconfig "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-              --attach-limit "$PARAM_ATTACH_LIMIT" \
-              $include_args \
-              --workload-node-selector "kubernetes.azure.com/mode=user" \
-              --pods-per-node "$PARAM_PODS_PER_NODE" \
-              --pod-slot-headroom "10" \
-              --namespace-prefix "telescope-esan" \
-              --apply-batch-size "100" \
-              --pod-image "$PARAM_POD_IMAGE" \
-              --cpu-request "$PARAM_POD_CPU_REQUEST" \
-              --memory-request "$PARAM_POD_MEMORY_REQUEST" \
-              --wait-timeout-seconds "$PARAM_ATTACH_TIMEOUT_SECONDS" \
-              --results-dir "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach" \
-              2>&1 | tee "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach/run.log"
-      displayName: Plan or attach static volumes
-      env:
-        PARAM_ATTACH_LIMIT: ${{ parameters.attach_limit }}
-        PARAM_INCLUDE_SAN_NAMES: ${{ parameters.include_san_names }}
-        PARAM_PODS_PER_NODE: ${{ parameters.pods_per_node }}
-        PARAM_POD_IMAGE: ${{ parameters.pod_image }}
-        PARAM_POD_CPU_REQUEST: ${{ parameters.pod_cpu_request }}
-        PARAM_POD_MEMORY_REQUEST: ${{ parameters.pod_memory_request }}
-        PARAM_ATTACH_TIMEOUT_SECONDS: ${{ parameters.attach_timeout_seconds }}
-    - task: PublishPipelineArtifact@1
+
+          # One trace line per command would bury the log under the per-volume loop.
+          set +x
+          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+          # One file per namespace: up to 100 Deployments.
+          rendered="$(Agent.TempDirectory)/rendered"
+          mkdir "$rendered"
+          # Selects exactly the Deployments this run adds.
+          export generation="i$(ATTACHED_TOTAL)-to-$attach_target_total"
+          export index namespace name_suffix BUSYBOX_IMAGE="mcr.microsoft.com/azurelinux/busybox:1.36"
+          # One Deployment per volume index in [attachedTotal, attach_target_total).
+          for (( index = $(ATTACHED_TOTAL); index < attach_target_total; index++ )); do
+              # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
+              # volume group.
+              printf -v name_suffix 's%03d-vg%03d-v%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
+              namespace="telescope-esan-${name_suffix%-v*}"
+              envsubst < "$manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
+          done
+
+          set -x
+          # Four files at a time, one kubectl per file. kubectl prints one line per
+          # object; its errors still reach the log.
+          find "$rendered" -name '*.yaml' -print0 \
+              | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \
+              > /dev/null
+          # A Deployment is Available once its Pod is Ready. Its Pod may not exist yet
+          # right after the apply, so wait on the Deployments.
+          kubectl wait deployments --all-namespaces --selector "telescope-attach-generation=$generation" --for=condition=Available --timeout=2h
+      displayName: Create Deployments and wait for Pod Ready
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "ATTACH_END_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=ATTACH_END_TIME]$TIMESTAMP"
+      displayName: Record current time as ATTACH_END_TIME
+    - task: AzureCLI@2
       inputs:
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach
-        artifact: elastic-san-attach
-      condition: always()
-      displayName: Publish elastic-san-attach results
-    - bash: rm -f '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig'
-      condition: always()
-      displayName: Remove generated kubeconfig
-- stage: delete
-  displayName: Delete this run's Elastic SAN resources
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          kubectl create configmap telescope-esan-static-scale --namespace kube-system \
+              --from-literal diskTotal="$(DISK_TOTAL)" --from-literal attachedTotal="${{ parameters.attach_target_total }}" \
+              --dry-run=client --output yaml \
+              | kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename -
+      displayName: Record scale state
+- stage: cleanup_resource_group
+  displayName: Delete AKS resource group
   dependsOn:
-  - validate_cluster
-  - provision
-  - repair
-  - attach
-  condition: and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.repair.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.attach.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), ${{ parameters.run_delete }})
+  - create_cluster
+  - provision_disk
+  - attach_pod
+  condition: and(always(), ${{ parameters.run_cleanup_resource_group }})
   jobs:
-  - job: delete_static_volumes
-    displayName: Delete provisioned SANs and volumes
+  - job: cleanup
+    displayName: Delete resource group
     timeoutInMinutes: 2880
     steps:
-    - bash: mkdir -p '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/resolve' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/repair' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach' '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete'
-      displayName: Prepare result directories
-    - task: DownloadPipelineArtifact@2
-      inputs:
-        buildType: current
-        artifactName: elastic-san-provision
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision
-      displayName: Download this run's provision manifest
+    - bash: |
+        cluster_id="${{ parameters.cluster_id }}"
+        if [[ "${{ parameters.create_cluster }}" == True ]]; then
+            cluster_id="/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/esan-static-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/esan-static-$(Build.BuildId)"
+        elif [[ "$cluster_id" == none ]]; then
+            echo "Set cluster_id, or select create_cluster to create a cluster" >&2
+            exit 1
+        fi
+        echo "AKS cluster: $cluster_id"
+
+        # /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ name <<< "$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$name"
+      displayName: Resolve AKS cluster
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -612,101 +511,27 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
+          for NODE_RG in $(az aks list \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
+            --query "[].nodeResourceGroup" \
+            --output tsv); do
+            echo "Checking VMSS rolling upgrades in node resource group: $NODE_RG"
+            for VMSS in $(az vmss list \
+              --resource-group "$NODE_RG" \
+              --subscription "$(CLUSTER_SUBSCRIPTION)" \
+              --query "[].name" \
+              --output tsv); do
+              echo "Attempting to cancel rolling upgrade for VMSS: $VMSS"
+              az vmss rolling-upgrade cancel \
+                --resource-group "$NODE_RG" \
+                --name "$VMSS" \
+                --subscription "$(CLUSTER_SUBSCRIPTION)" \
+                && echo "Cancelled rolling upgrade for $VMSS." \
+                || echo "No active rolling upgrade to cancel for $VMSS (or cancel not applicable)."
+            done
+          done
 
-          resolve_cluster() {
-              local cluster_id="$1"
-              local output="$2"
-              local cluster_id_lower
-              local arm_subscription
-              local cluster_name
-              local resource_group
-              local raw
-
-              if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-                  echo "cluster_id must be a full AKS ARM resource ID" >&2
-                  return 1
-              fi
-
-              raw=$(mktemp)
-              cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-              if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-                  echo "invalid AKS ARM resource ID: $cluster_id" >&2
-                  rm -f "$raw"
-                  return 1
-              fi
-              arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-              resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-              cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-              az account set --subscription "$arm_subscription"
-              az aks show \
-                  --subscription "$arm_subscription" \
-                  --resource-group "$resource_group" \
-                  --name "$cluster_name" \
-                  -o json > "$raw"
-
-              jq --arg subscription_id "$arm_subscription" '{
-                  subscription_id: $subscription_id,
-                  name: .name,
-                  resource_group: .resourceGroup,
-                  node_resource_group: .nodeResourceGroup,
-                  location: .location,
-                  resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-                  subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-              }' "$raw" > "${output}.tmp"
-              mv "${output}.tmp" "$output"
-              rm -f "$raw"
-          }
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision" "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/attach"
-          resolve_cluster \
-              "$PARAM_CLUSTER_ID" \
-              "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json"
-          CLUSTER_NAME=$(jq -r .name "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_RG=$(jq -r .resource_group "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          CLUSTER_SUBSCRIPTION=$(jq -r .subscription_id "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json")
-          az aks get-credentials \
-              --subscription "$CLUSTER_SUBSCRIPTION" \
-              --resource-group "$CLUSTER_RG" \
-              --name "$CLUSTER_NAME" \
-              --file "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-            --overwrite-existing
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps"
-          python3 -m pip install --disable-pip-version-check \
-              --target "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" \
-            -r "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/requirements.txt"
-      displayName: Prepare cluster access and Python
-      env:
-        PARAM_CLUSTER_ID: ${{ parameters.cluster_id }}
-    - task: AzureCLI@2
-      inputs:
-        azureSubscription: Azure-for-Telescope-internal
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -exo pipefail
-
-          mkdir -p "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete"
-          PYTHONPATH="$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/delete.py" \
-              --cluster-info "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/cluster.json" \
-              --kubeconfig "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig" \
-              --provision-summary "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision/provision-summary.json" \
-              --provision-volumes "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/provision/provision-volumes.csv" \
-              --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \
-              --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \
-              --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \
-              --results-dir "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete" \
-              2>&1 | tee "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete/run.log"
-      displayName: Delete provisioned SANs and volumes
-      env:
-        PARAM_MAX_VOLUME_WRITES_PER_HOUR: ${{ parameters.max_volume_writes_per_hour }}
-        PARAM_MAX_VOLUME_WRITES_PER_BURST: ${{ parameters.max_volume_writes_per_burst }}
-        PARAM_BURST_WINDOW_SECONDS: ${{ parameters.burst_window_seconds }}
-    - task: PublishPipelineArtifact@1
-      inputs:
-        targetPath: $(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/results/delete
-        artifact: elastic-san-delete
-      condition: always()
-      displayName: Publish elastic-san-delete results
-    - bash: rm -f '$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)/kubeconfig'
-      condition: always()
-      displayName: Remove generated kubeconfig
+          az group delete --name "$(CLUSTER_RESOURCE_GROUP)" --subscription "$(CLUSTER_SUBSCRIPTION)" --yes
+      condition: succeeded()
+      displayName: Delete resource group ($(CLUSTER_SUBSCRIPTION))

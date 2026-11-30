@@ -16,7 +16,8 @@ description: >
 
 This pipeline provisions tens of thousands of static Azure Elastic SAN (iSCSI) volumes and
 attaches one mount Pod per volume on an AKS cluster. Code lives in
-`kcl/ccp_team/elastic_san_static_scale/` (`provision.py`, `attach.py`).
+`kcl/ccp_team/elastic_san_static_scale/` (`python/provision.py`, `pipeline.k`, and
+`runtime.k`).
 
 At scale, failures fall into three buckets. Identify which one from the log line, then follow
 that section.
@@ -41,7 +42,7 @@ export KUBECONFIG="$KCFG"
 
 ---
 
-## A. ARM 429 throttling (provision or attach)
+## A. ARM 429 throttling during Provision
 
 SanRP (Microsoft.ElasticSan) has **two independent throttle buckets**:
 
@@ -52,19 +53,18 @@ SanRP (Microsoft.ElasticSan) has **two independent throttle buckets**:
   200-volume-group SAN is ~200 List calls.
 
 ### How the code already protects against it
-- `HourlyWriteLimiter` paces writes (configurable via `--max-volume-writes-per-hour`,
-  `--max-volume-writes-per-burst`, `--burst-window-seconds`).
+- `HourlyWriteLimiter` paces writes. The hourly limit is configurable via
+  `--max-volume-writes-per-hour`; burst pacing is fixed at 20 writes per 1.1 seconds.
 - `ReadRateLimiter` paces List operations to stay under the 5-minute window
-  (`LIST_RATE_LIMIT = 90` per `LIST_RATE_WINDOW_SECONDS = 300`). It is enabled in `attach.py`
-  via `client.read_limiter = ReadRateLimiter()`.
+  (`LIST_RATE_LIMIT = 90` per `LIST_RATE_WINDOW_SECONDS = 300`). It is enabled in
+  `python/provision.py` via `client.read_limiter = ReadRateLimiter()`.
 - Every GET is retried up to `READ_RETRY_ATTEMPTS = 24` times honoring the `Retry-After`
   header, so a read can outlast a full 5-minute List window.
 
 ### What to do when you still see it
 1. **A burst of `[arm-retry] GET status=429` during inventory is EXPECTED and harmless** for a
    large SAN (200 volume groups ≈ 200 List calls). Inventory is intentionally slow
-   (~10–15 min) because it rides just under the List budget. Let it run; the attach stage
-   timeout is 24h.
+   (~10–15 min) because it rides just under the List budget.
 2. Do **not** lower the limiter values to "go faster" — that just trips the throttle harder.
 3. If a NEW code path lists volumes without pacing, make sure it goes through
    `ArmClient.list_all` (which calls `read_limiter.acquire()`), not a raw request loop.
@@ -75,8 +75,9 @@ SanRP (Microsoft.ElasticSan) has **two independent throttle buckets**:
 
 ## B. Attach Pods stuck Pending — CSI `csi-attacher` OOM (most common at scale)
 
-Symptom: `attach.py` prints `[attach] ... ready=<X> pending=<Y> expected=<Z>` and eventually
-`TimeoutError: timed out waiting for <Z> attached Pods`. `ready` never reaches `expected`.
+Symptom: the Attach Pods stage prints
+`[attach] total=<X> ready=<Y> pending=<Z> expected=<N>` and eventually
+`timed out waiting for <N> Deployment Pods`. `ready` never reaches `expected`.
 
 ### Step 1 — split "Pending" into scheduling vs volume-mount
 
@@ -165,8 +166,8 @@ kubectl -n kube-system get ds acstor-azuresan-csi-driver \
     --field-selector=status.phase=Pending -o name | wc -l
   ```
 - **Re-running the attach stage is idempotent** (server-side apply; already-attached handles are
-  filtered out). It recreates only the missing Pods and waits for full convergence. Safe to run
-  after the rollout completes.
+  reapplied to the same deterministic Deployments). It waits for full convergence and advances
+  `attachedTotal` only after every selected Pod is Ready. Safe to run after the rollout completes.
 
 Other sidecars can OOM the same way — the fix pattern is identical, just change the sidecar name
 (`csiResizer`, `csiProvisioner`) and value.
@@ -175,19 +176,15 @@ Other sidecars can OOM the same way — the fix pattern is identical, just chang
 
 ## C. Not enough nodes (scheduling)
 
-Symptom: `RuntimeError: node selector '<sel>' has <A> nodes with at least <P> free Pod slots
-plus <H> headroom; <N> nodes required`.
+Symptom: Attach Pods remain unscheduled and Pod events report insufficient CPU, memory, or Pod
+slots.
 
-Attach places one Pod per volume. Required nodes = `ceil(volumes / pods_per_node)`. A node
-qualifies only if `allocatable.pods - already_scheduled - pod_slot_headroom >= pods_per_node`.
+Attach places one Pod per volume without node selectors or topology restrictions. Kubernetes
+schedules each Pod wherever capacity is available.
 
-Fix, pick one:
-- **Cap the run**: set `--attach-limit` (pipeline `attach_limit`) to `usable_nodes * pods_per_node`
-  or less. `--attach-limit 0` means attach everything.
-- **Add nodes**: `az aks nodepool scale ... --node-count <N>` to reach the required node count,
-  then re-run with `attach_limit=0`.
-- Raising `--pods-per-node` usually does **not** help: the qualifying-node filter also requires
-  `free slots >= pods_per_node`, so a higher value can shrink the candidate set.
+Fix by adding schedulable nodes, reducing other workloads, or lowering `attach_target_total`.
+After capacity is available, re-run Attach Pods with the same target; deterministic Deployments
+and server-side apply make the retry safe.
 
 ---
 
@@ -203,6 +200,6 @@ kubectl get pods -A -l telescope-workload=elastic-san-static-scale -o json \
 ```
 
 - Pod label: `telescope-workload=elastic-san-static-scale` (plus `telescope-cluster=<sha256(uid)[:12]>`).
-- Attach pins Pods to selected workload nodes via node label key `telescope-esan-attach`.
+- Attach does not pin Pods to selected nodes.
 - Run the Python tests after any code change:
-  `cd kcl/ccp_team/elastic_san_static_scale && <venv>/bin/python -m unittest test_elastic_san_static_scale`.
+  `cd kcl/ccp_team/elastic_san_static_scale/python && <venv>/bin/python -m unittest test_elastic_san_static_scale`.

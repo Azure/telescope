@@ -2,264 +2,22 @@ import azure_pipelines.ap
 import azure_pipelines.ap.jobs.job
 import azure_pipelines.ap.steps
 import lib.const
+import lib.steps.azure
+import lib.steps.common
 
 
-WORKLOAD_DIR = "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale"
-RUN_ROOT = "$(Agent.TempDirectory)/elastic-san-static/$(Build.BuildId)/$(System.StageName)"
-RESULT_ROOT = "${RUN_ROOT}/results"
-KUBECONFIG = "${RUN_ROOT}/kubeconfig"
-PYTHON_DEPS = "${RUN_ROOT}/python-deps"
-
-
-azCli = lambda displayName: str, script: str, env: {str:str} -> steps.Step {
-    steps.Task {
-        task = "AzureCLI@2"
-        inputs = {
-            azureSubscription = const.DEFAULT_SERVICE_CONNECTION
-            scriptType = "bash"
-            scriptLocation = "inlineScript"
-            inlineScript = "set -exo pipefail\n" + script
-        }
-        displayName = displayName
-        env = env
-    }
-}
-
-
-publishArtifact = lambda path: str, name: str -> steps.Step {
-    steps.Task {
-        task = "PublishPipelineArtifact@1"
-        displayName = "Publish ${name} results"
-        condition = "always()"
-        inputs = {
-            targetPath = path
-            artifact = name
-        }
-    }
-}
-
-
-resolveClusterFunction = """
-resolve_cluster() {
-    local cluster_id="$1"
-    local output="$2"
-    local cluster_id_lower
-    local arm_subscription
-    local cluster_name
-    local resource_group
-    local raw
-
-    if [ -z "$cluster_id" ] || [ "$cluster_id" = "none" ]; then
-        echo "cluster_id must be a full AKS ARM resource ID" >&2
-        return 1
-    fi
-
-    raw=$(mktemp)
-    cluster_id_lower=$(printf '%s' "$cluster_id" | tr '[:upper:]' '[:lower:]')
-    if [[ ! "$cluster_id_lower" =~ ^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft.containerservice/managedclusters/[^/]+$ ]]; then
-        echo "invalid AKS ARM resource ID: $cluster_id" >&2
-        rm -f "$raw"
-        return 1
-    fi
-    arm_subscription=$(printf '%s' "$cluster_id" | cut -d/ -f3)
-    resource_group=$(printf '%s' "$cluster_id" | cut -d/ -f5)
-    cluster_name=$(printf '%s' "$cluster_id" | cut -d/ -f9)
-    az account set --subscription "$arm_subscription"
-    az aks show \\
-        --subscription "$arm_subscription" \\
-        --resource-group "$resource_group" \\
-        --name "$cluster_name" \\
-        -o json > "$raw"
-
-    jq --arg subscription_id "$arm_subscription" '{
-        subscription_id: $subscription_id,
-        name: .name,
-        resource_group: .resourceGroup,
-        node_resource_group: .nodeResourceGroup,
-        location: .location,
-        resource_uid: (.resourceUid // error("AKS resourceUid is missing")),
-        subnet_ids: ([.agentPoolProfiles[]?.vnetSubnetId | select(. != null and . != "")] | unique | sort)
-    }' "$raw" > "\${output}.tmp"
-    mv "\${output}.tmp" "$output"
-    rm -f "$raw"
-}
-"""
-
-
-ensureResultDirectories = lambda -> steps.Step {
-    steps.Bash {
-        bash = "mkdir -p '${RESULT_ROOT}/resolve' '${RESULT_ROOT}/provision' '${RESULT_ROOT}/repair' '${RESULT_ROOT}/attach' '${RESULT_ROOT}/delete'"
-        displayName = "Prepare result directories"
-    }
-}
-
-
-downloadProvisionArtifact = lambda -> steps.Step {
-    steps.Task {
-        task = "DownloadPipelineArtifact@2"
-        displayName = "Download this run's provision manifest"
-        inputs = {
-            buildType = "current"
-            artifactName = "elastic-san-provision"
-            targetPath = "${RESULT_ROOT}/provision"
-        }
-    }
-}
-
-
-downloadRepairProvisionArtifact = lambda -> steps.Step {
-    steps.Task {
-        task = "DownloadPipelineArtifact@2"
-        displayName = "Download this run's provision manifest"
-        condition = "and(succeeded(), eq('\${{ parameters.repair_scope }}', 'this_run'))"
-        inputs = {
-            buildType = "current"
-            artifactName = "elastic-san-provision"
-            targetPath = "${RESULT_ROOT}/provision"
-        }
-    }
-}
-
-
-cleanupAgent = lambda -> steps.Step {
-    steps.Bash {
-        bash = "rm -f '${KUBECONFIG}'"
-        displayName = "Remove generated kubeconfig"
-        condition = "always()"
-    }
-}
-
-
-resolveScript = resolveClusterFunction + """
-mkdir -p "${RESULT_ROOT}/resolve"
-resolve_cluster \\
-    "$PARAM_CLUSTER_ID" \\
-    "${RESULT_ROOT}/resolve/cluster.json"
-cat "${RESULT_ROOT}/resolve/cluster.json"
-"""
-
-
-prepareAgentScript = resolveClusterFunction + """
-mkdir -p "${RESULT_ROOT}/provision" "${RESULT_ROOT}/attach"
-resolve_cluster \\
-    "$PARAM_CLUSTER_ID" \\
-    "${RESULT_ROOT}/cluster.json"
-CLUSTER_NAME=$(jq -r .name "${RESULT_ROOT}/cluster.json")
-CLUSTER_RG=$(jq -r .resource_group "${RESULT_ROOT}/cluster.json")
-CLUSTER_SUBSCRIPTION=$(jq -r .subscription_id "${RESULT_ROOT}/cluster.json")
-az aks get-credentials \\
-    --subscription "$CLUSTER_SUBSCRIPTION" \\
-    --resource-group "$CLUSTER_RG" \\
-    --name "$CLUSTER_NAME" \\
-    --file "${KUBECONFIG}" \\
-  --overwrite-existing
-mkdir -p "${PYTHON_DEPS}"
-python3 -m pip install --disable-pip-version-check \\
-    --target "${PYTHON_DEPS}" \\
-  -r "${WORKLOAD_DIR}/requirements.txt"
-"""
-
-
-provisionScript = """
-mkdir -p "${RESULT_ROOT}/provision"
-PYTHONPATH="${PYTHON_DEPS}" python3 "${WORKLOAD_DIR}/provision.py" \\
-    --cluster-info "${RESULT_ROOT}/cluster.json" \\
-    --san-prefix "tel-esan" \\
-    --target-total-volumes "$PARAM_TARGET_TOTAL_VOLUMES" \\
-    --volume-groups-per-san "$PARAM_VOLUME_GROUPS_PER_SAN" \\
-    --volumes-per-group "$PARAM_VOLUMES_PER_GROUP" \\
-    --volume-size-gib "$PARAM_VOLUME_SIZE_GIB" \\
-    --base-size-tib "$PARAM_BASE_SIZE_TIB" \\
-    --extended-size-tib "$PARAM_EXTENDED_SIZE_TIB" \\
-    --availability-zone "$PARAM_AVAILABILITY_ZONE" \\
-    --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \\
-    --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \\
-    --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \\
-    --batch-size "100" \\
-    --batch-delay-seconds "1" \\
-    --validation-timeout-seconds "1800" \\
-    --kubeconfig "${KUBECONFIG}" \\
-    --results-dir "${RESULT_ROOT}/provision" \\
-    2>&1 | tee "${RESULT_ROOT}/provision/run.log"
-"""
-
-
-repairScript = """
-mkdir -p "${RESULT_ROOT}/repair"
-scope_args=()
-if [ "$PARAM_REPAIR_SCOPE" = "this_run" ]; then
-    provision_manifest="${RESULT_ROOT}/provision/provision-volumes.csv"
-    if [ ! -f "$provision_manifest" ]; then
-        echo "repair_scope=this_run requires this pipeline run's provision-volumes.csv" >&2
-        exit 1
-    fi
-    scope_args+=(--provision-volumes "$provision_manifest")
-elif [ "$PARAM_REPAIR_SCOPE" != "all_managed" ]; then
-    echo "unsupported repair_scope: $PARAM_REPAIR_SCOPE" >&2
-    exit 1
-fi
-PYTHONPATH="${PYTHON_DEPS}" python3 "${WORKLOAD_DIR}/repair.py" \\
-    --cluster-info "${RESULT_ROOT}/cluster.json" \\
-    --kubeconfig "${KUBECONFIG}" \\
-    --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \\
-    --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \\
-    --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \\
-    --target-total-volumes "$PARAM_TARGET_TOTAL_VOLUMES" \\
-    --volume-groups-per-san "$PARAM_VOLUME_GROUPS_PER_SAN" \\
-    --volumes-per-group "$PARAM_VOLUMES_PER_GROUP" \\
-    --volume-size-gib "$PARAM_VOLUME_SIZE_GIB" \\
-    "\${scope_args[@]}" \\
-    --results-dir "${RESULT_ROOT}/repair" \\
-    2>&1 | tee "${RESULT_ROOT}/repair/run.log"
-"""
-
-
-deleteScript = """
-mkdir -p "${RESULT_ROOT}/delete"
-PYTHONPATH="${PYTHON_DEPS}" python3 "${WORKLOAD_DIR}/delete.py" \\
-    --cluster-info "${RESULT_ROOT}/cluster.json" \\
-    --kubeconfig "${KUBECONFIG}" \\
-    --provision-summary "${RESULT_ROOT}/provision/provision-summary.json" \\
-    --provision-volumes "${RESULT_ROOT}/provision/provision-volumes.csv" \\
-    --max-volume-writes-per-hour "$PARAM_MAX_VOLUME_WRITES_PER_HOUR" \\
-    --max-volume-writes-per-burst "$PARAM_MAX_VOLUME_WRITES_PER_BURST" \\
-    --burst-window-seconds "$PARAM_BURST_WINDOW_SECONDS" \\
-    --results-dir "${RESULT_ROOT}/delete" \\
-    2>&1 | tee "${RESULT_ROOT}/delete/run.log"
-"""
-
-
-attachScript = """
-mkdir -p "${RESULT_ROOT}/attach"
-include_args=""
-if [ -n "$PARAM_INCLUDE_SAN_NAMES" ] && [ "$PARAM_INCLUDE_SAN_NAMES" != "none" ]; then
-  include_args="--include-san-name $PARAM_INCLUDE_SAN_NAMES"
-fi
-PYTHONPATH="${PYTHON_DEPS}" python3 "${WORKLOAD_DIR}/attach.py" \\
-    --cluster-info "${RESULT_ROOT}/cluster.json" \\
-    --kubeconfig "${KUBECONFIG}" \\
-    --attach-limit "$PARAM_ATTACH_LIMIT" \\
-    $include_args \\
-    --workload-node-selector "kubernetes.azure.com/mode=user" \\
-    --pods-per-node "$PARAM_PODS_PER_NODE" \\
-    --pod-slot-headroom "10" \\
-    --namespace-prefix "telescope-esan" \\
-    --apply-batch-size "100" \\
-    --pod-image "$PARAM_POD_IMAGE" \\
-    --cpu-request "$PARAM_POD_CPU_REQUEST" \\
-    --memory-request "$PARAM_POD_MEMORY_REQUEST" \\
-    --wait-timeout-seconds "$PARAM_ATTACH_TIMEOUT_SECONDS" \\
-    --results-dir "${RESULT_ROOT}/attach" \\
-    2>&1 | tee "${RESULT_ROOT}/attach/run.log"
-"""
-
-
+# resolveCluster, prepareCluster and recordScaleState are in job_steps.k.
 output = ap.Pipeline {
-    name = "Elastic SAN Static Scale"
-    trigger = "none"
-    pool = const.DEFAULT_POOL
-
+    pool = {
+        vmImage = "ubuntu-24.04"
+    }
     parameters = [
+        ap.Parameter {
+            name = "create_cluster"
+            displayName = "Create the AKS cluster first (cluster_id is ignored)"
+            type = "boolean"
+            default = False
+        }
         ap.Parameter {
             name = "cluster_id"
             displayName = "Existing AKS ARM resource ID"
@@ -267,287 +25,264 @@ output = ap.Pipeline {
             default = "none"
         }
         ap.Parameter {
-            name = "run_provision"
-            displayName = "Run static volume provisioning"
+            name = "run_provision_disk"
+            displayName = "Provision disks and bind PV/PVCs"
             type = "boolean"
             default = False
         }
         ap.Parameter {
-            name = "run_repair"
-            displayName = "Repair failed managed volumes"
+            name = "run_attach_pod"
+            displayName = "Create Deployments and attach Pods"
             type = "boolean"
             default = False
         }
         ap.Parameter {
-            name = "repair_scope"
-            displayName = "Volumes eligible for repair"
-            type = "string"
-            default = "all_managed"
-            values = ["this_run", "all_managed"]
-        }
-        ap.Parameter {
-            name = "run_attach"
-            displayName = "Attach currently unattached managed volumes"
+            name = "run_cleanup_resource_group"
+            displayName = "Delete the AKS resource group after the run"
             type = "boolean"
             default = False
         }
         ap.Parameter {
-            name = "run_delete"
-            displayName = "Delete the SANs and volumes created by this run's provisioning"
-            type = "boolean"
-            default = False
-        }
-        ap.Parameter {
-            name = "target_total_volumes"
-            displayName = "Desired total ESAN volumes (existing cluster plus managed SANs)"
+            name = "disk_target_total"
+            displayName = "Desired total Bound Elastic SAN disks"
             type = "number"
             default = 40000
         }
         ap.Parameter {
-            name = "volume_groups_per_san"
-            displayName = "Volume groups per new SAN"
+            name = "attach_target_total"
+            displayName = "Desired total attached Deployment Pods"
             type = "number"
-            default = 200
-        }
-        ap.Parameter {
-            name = "volumes_per_group"
-            displayName = "Volumes per volume group"
-            type = "number"
-            default = 100
-        }
-        ap.Parameter {
-            name = "volume_size_gib"
-            displayName = "Volume size (GiB)"
-            type = "number"
-            default = 1
-        }
-        ap.Parameter {
-            name = "base_size_tib"
-            displayName = "New SAN base capacity (TiB)"
-            type = "number"
-            default = 3
-        }
-        ap.Parameter {
-            name = "extended_size_tib"
-            displayName = "New SAN extended capacity (TiB)"
-            type = "number"
-            default = 17
-        }
-        ap.Parameter {
-            name = "availability_zone"
-            displayName = "New SAN availability zone (empty disables zonal placement)"
-            type = "string"
-            default = "2"
-        }
-        ap.Parameter {
-            name = "max_volume_writes_per_hour"
-            displayName = "Client-side Elastic SAN write budget per rolling hour"
-            type = "number"
-            default = 3000
-        }
-        ap.Parameter {
-            name = "max_volume_writes_per_burst"
-            displayName = "Client-side Elastic SAN writes allowed per burst window"
-            type = "number"
-            default = 20
-        }
-        ap.Parameter {
-            name = "burst_window_seconds"
-            displayName = "Burst window length in seconds for the write limiter"
-            type = "number"
-            default = 1.1
-        }
-        ap.Parameter {
-            name = "attach_limit"
-            displayName = "Successful managed volumes to attach (0 means all)"
-            type = "number"
-            default = 0
-        }
-        ap.Parameter {
-            name = "include_san_names"
-            displayName = "Also attach an extra SAN by name (e.g. experiment SAN; 'none' to skip)"
-            type = "string"
-            default = "none"
-        }
-        ap.Parameter {
-            name = "pods_per_node"
-            displayName = "Attachment Pods per node"
-            type = "number"
-            default = 150
-        }
-        ap.Parameter {
-            name = "pod_image"
-            displayName = "Attachment Pod image"
-            type = "string"
-            default = "ghcr.io/openclaw/openclaw:latest"
-        }
-        ap.Parameter {
-            name = "pod_cpu_request"
-            displayName = "Attachment Pod CPU request"
-            type = "string"
-            default = "300m"
-        }
-        ap.Parameter {
-            name = "pod_memory_request"
-            displayName = "Attachment Pod memory request"
-            type = "string"
-            default = "32Mi"
-        }
-        ap.Parameter {
-            name = "attach_timeout_seconds"
-            displayName = "Attachment readiness timeout"
-            type = "number"
-            default = 14400
+            default = 40000
         }
     ]
-
     stages = [
         ap.Stage {
-            stage = "validate_cluster"
-            displayName = "Validate existing AKS cluster"
-            jobs = [job.Job {
-                job = "resolve_cluster"
-                displayName = "Resolve cluster resourceUid"
-                timeoutInMinutes = 15
-                steps = [
-                    ensureResultDirectories(),
-                    azCli(
-                        "Resolve existing cluster",
-                        resolveScript,
-                        {PARAM_CLUSTER_ID = "\${{ parameters.cluster_id }}"}),
-                    publishArtifact("${RESULT_ROOT}/resolve", "elastic-san-resolve"),
-                ]
-            }]
+            stage = "create_cluster"
+            displayName = "Create AKS cluster"
+            condition = "and(succeeded(), \${{ parameters.create_cluster }})"
+            jobs = [
+                job.Job {
+                    job = "create"
+                    displayName = "Create AKS cluster with Elastic SAN"
+                    steps = [
+                        resolveCluster
+                        azure.CreateResourceGroup(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "southeastasia", "$(CLUSTER_SUBSCRIPTION)")
+                        azure.CreateVNet(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "aks-vnet", "10.224.0.0/12", "$(CLUSTER_SUBSCRIPTION)")
+                        azure.CreateSubnet(const.DEFAULT_SERVICE_CONNECTION, "$(CLUSTER_RESOURCE_GROUP)", "aks-vnet", "nodes", "10.224.0.0/20", "$(CLUSTER_SUBSCRIPTION)")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Create AKS cluster", script = """
+az extension add \\
+    --upgrade \\
+    --name k8s-extension
+
+# A volume group admits a subnet only through its Storage service endpoint.
+az network vnet subnet update \\
+    --ids "$(createSubnet_nodes.NODES_SUBNET_ID)" \\
+    --service-endpoints Microsoft.Storage
+
+# The subscription requires clusters to authenticate with Microsoft Entra ID.
+# 10 nodes of 250 Pods hold 2,500 attached Pods.
+az aks create \\
+    --name "$(CLUSTER_NAME)" \\
+    --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\
+    --subscription "$(CLUSTER_SUBSCRIPTION)" \\
+    --tier standard \\
+    --enable-aad \\
+    --enable-azure-rbac \\
+    --disable-local-accounts \\
+    --generate-ssh-keys \\
+    --network-plugin azure \\
+    --network-plugin-mode overlay \\
+    --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)" \\
+    --node-count 10 \\
+    --node-vm-size Standard_D16ds_v6 \\
+    --max-pods 250 \\
+    --enable-azure-container-storage elasticSan
+""")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Let the CSI driver use the Elastic SANs", script = """
+# The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
+# are in the node resource group.
+read -r kubelet_object_id node_resource_group <<< "$(az aks show \\
+    --name "$(CLUSTER_NAME)" \\
+    --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\
+    --subscription "$(CLUSTER_SUBSCRIPTION)" \\
+    --query "join(' ', [identityProfile.kubeletidentity.objectId, nodeResourceGroup])" \\
+    --output tsv)"
+az role assignment create \\
+    --assignee-object-id "$kubelet_object_id" \\
+    --assignee-principal-type ServicePrincipal \\
+    --role "Azure Container Storage Operator" \\
+    --scope "/subscriptions/$(CLUSTER_SUBSCRIPTION)/resourceGroups/$node_resource_group"
+""")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Raise CSI sidecar memory limits", script = """
+az extension add \\
+    --upgrade \\
+    --name k8s-extension
+
+# With their default memory limits the CSI sidecars are OOM-killed once the
+# cluster has tens of thousands of volumes, and Pods stop attaching.
+az k8s-extension update \\
+    --cluster-type managedClusters \\
+    --cluster-name "$(CLUSTER_NAME)" \\
+    --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\
+    --subscription "$(CLUSTER_SUBSCRIPTION)" \\
+    --name acstor \\
+    --yes \\
+    --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiAttacher.limits.memory=2Gi \\
+    --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiProvisioner.limits.memory=2Gi \\
+    --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiResizer.limits.memory=4Gi
+""")
+                    ]
+                }
+            ]
         }
         ap.Stage {
-            stage = "provision"
-            displayName = "Static Elastic SAN provision"
-            dependsOn = ["validate_cluster"]
-            condition = "and(succeeded(), \${{ parameters.run_provision }})"
-            jobs = [job.Job {
-                job = "provision_static_volumes"
-                displayName = "Provision static volumes"
-                timeoutInMinutes = 2880
-                steps = [
-                    ensureResultDirectories(),
-                    azCli(
-                        "Prepare cluster access and Python",
-                        prepareAgentScript,
-                        {PARAM_CLUSTER_ID = "\${{ parameters.cluster_id }}"}),
-                    azCli(
-                        "Plan or provision static volumes",
-                        provisionScript,
-                        {
-                            PARAM_TARGET_TOTAL_VOLUMES = "\${{ parameters.target_total_volumes }}"
-                            PARAM_VOLUME_GROUPS_PER_SAN = "\${{ parameters.volume_groups_per_san }}"
-                            PARAM_VOLUMES_PER_GROUP = "\${{ parameters.volumes_per_group }}"
-                            PARAM_VOLUME_SIZE_GIB = "\${{ parameters.volume_size_gib }}"
-                            PARAM_BASE_SIZE_TIB = "\${{ parameters.base_size_tib }}"
-                            PARAM_EXTENDED_SIZE_TIB = "\${{ parameters.extended_size_tib }}"
-                            PARAM_AVAILABILITY_ZONE = "\${{ parameters.availability_zone }}"
-                            PARAM_MAX_VOLUME_WRITES_PER_HOUR = "\${{ parameters.max_volume_writes_per_hour }}"
-                            PARAM_MAX_VOLUME_WRITES_PER_BURST = "\${{ parameters.max_volume_writes_per_burst }}"
-                            PARAM_BURST_WINDOW_SECONDS = "\${{ parameters.burst_window_seconds }}"
-                        }),
-                    publishArtifact("${RESULT_ROOT}/provision", "elastic-san-provision"),
-                    cleanupAgent(),
-                ]
-            }]
+            stage = "provision_disk"
+            displayName = "Provision disks"
+            dependsOn = ["create_cluster"]
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_provision_disk }})"
+            jobs = [
+                job.Job {
+                    job = "provision"
+                    displayName = "Provision disks and bind PV/PVCs"
+                    # 48 hours. Volume writes are paced at 3,000 per hour, so
+                    # 40,000 volumes alone take about 14 hours.
+                    timeoutInMinutes = 2880
+                    steps = prepareCluster + [
+                        steps.Bash {
+                            displayName = "Install Python dependencies"
+                            bash = """
+python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \\
+    --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/requirements.txt"
+"""
+                        }
+                        common.RecordCurrentTime("PROVISION_START_TIME")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Provision Elastic SAN volumes", script = """
+PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/provision.py" \\
+    --cluster-id "$(CLUSTER_ID)" \\
+    --disk-total "$(DISK_TOTAL)" \\
+    --disk-target-total \${{ parameters.disk_target_total }}
+""")
+                        # Also the time provisioning ended.
+                        common.RecordCurrentTime("BIND_START_TIME")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Bind PV/PVCs", script = """
+# Written by provision.py; its volumes_file_line describes the columns.
+volumes_file="$(Agent.TempDirectory)/volumes.tsv"
+if [[ ! -s "$volumes_file" ]]; then
+    echo "No new volumes to bind"
+    exit 0
+fi
+
+# One trace line per command would bury the log under the per-volume loop.
+set +x
+manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+# One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
+rendered="$(Agent.TempDirectory)/rendered"
+mkdir "$rendered"
+# Selects exactly the claims this run adds.
+export generation="i$(DISK_TOTAL)-to-\${{ parameters.disk_target_total }}"
+export index namespace name_suffix san_name volume_handle target_iqn target_portal
+while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
+    # The namespace goes first in its file, so one apply creates it before the
+    # claims in it.
+    if [[ ! -e "$rendered/$namespace.yaml" ]]; then
+        kubectl create namespace "$namespace" --dry-run=client --output yaml > "$rendered/$namespace.yaml"
+    fi
+    envsubst < "$manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
+done < "$volumes_file"
+
+set -x
+# Four files at a time, one kubectl per file. kubectl prints one line per
+# object; its errors still reach the log.
+find "$rendered" -name '*.yaml' -print0 \\
+    | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \\
+    > /dev/null
+kubectl wait persistentvolumeclaims --all-namespaces --selector "telescope-disk-generation=$generation" --for=jsonpath='{.status.phase}'=Bound --timeout=1h
+""")
+                        common.RecordCurrentTime("BIND_END_TIME")
+                        recordScaleState("\${{ parameters.disk_target_total }}", "$(ATTACHED_TOTAL)")
+                    ]
+                }
+            ]
         }
         ap.Stage {
-            stage = "repair"
-            displayName = "Repair failed Elastic SAN volumes"
-            dependsOn = ["validate_cluster", "provision"]
-            condition = "and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_repair }})"
-            jobs = [job.Job {
-                job = "repair_failed_volumes"
-                displayName = "Repair failed managed volumes"
-                timeoutInMinutes = 2880
-                steps = [
-                    ensureResultDirectories(),
-                    downloadRepairProvisionArtifact(),
-                    azCli(
-                        "Prepare cluster access and Python",
-                        prepareAgentScript,
-                        {PARAM_CLUSTER_ID = "\${{ parameters.cluster_id }}"}),
-                    azCli(
-                        "Repair failed static volumes",
-                        repairScript,
-                        {
-                            PARAM_MAX_VOLUME_WRITES_PER_HOUR = "\${{ parameters.max_volume_writes_per_hour }}"
-                            PARAM_MAX_VOLUME_WRITES_PER_BURST = "\${{ parameters.max_volume_writes_per_burst }}"
-                            PARAM_BURST_WINDOW_SECONDS = "\${{ parameters.burst_window_seconds }}"
-                            PARAM_REPAIR_SCOPE = "\${{ parameters.repair_scope }}"
-                            PARAM_TARGET_TOTAL_VOLUMES = "\${{ parameters.target_total_volumes }}"
-                            PARAM_VOLUME_GROUPS_PER_SAN = "\${{ parameters.volume_groups_per_san }}"
-                            PARAM_VOLUMES_PER_GROUP = "\${{ parameters.volumes_per_group }}"
-                            PARAM_VOLUME_SIZE_GIB = "\${{ parameters.volume_size_gib }}"
-                        }),
-                    publishArtifact("${RESULT_ROOT}/repair", "elastic-san-repair"),
-                    cleanupAgent(),
-                ]
-            }]
+            stage = "attach_pod"
+            displayName = "Attach Pods"
+            dependsOn = ["create_cluster", "provision_disk"]
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_disk.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_attach_pod }})"
+            jobs = [
+                job.Job {
+                    job = "attach"
+                    displayName = "Create Deployments and wait for Pod Ready"
+                    timeoutInMinutes = 2880
+                    steps = prepareCluster + [
+                        common.RecordCurrentTime("ATTACH_START_TIME")
+                        azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Create Deployments and wait for Pod Ready", script = """
+attach_target_total=\${{ parameters.attach_target_total }}
+if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(DISK_TOTAL) )); then
+    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and diskTotal $(DISK_TOTAL)" >&2
+    exit 1
+fi
+if (( attach_target_total == $(ATTACHED_TOTAL) )); then
+    echo "No new Pods to attach"
+    exit 0
+fi
+
+# One trace line per command would bury the log under the per-volume loop.
+set +x
+manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+# One file per namespace: up to 100 Deployments.
+rendered="$(Agent.TempDirectory)/rendered"
+mkdir "$rendered"
+# Selects exactly the Deployments this run adds.
+export generation="i$(ATTACHED_TOTAL)-to-$attach_target_total"
+export index namespace name_suffix BUSYBOX_IMAGE="${const.BUSYBOX_IMAGE}"
+# One Deployment per volume index in [attachedTotal, attach_target_total).
+for (( index = $(ATTACHED_TOTAL); index < attach_target_total; index++ )); do
+    # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
+    # volume group.
+    printf -v name_suffix 's%03d-vg%03d-v%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
+    namespace="telescope-esan-\${name_suffix%-v*}"
+    envsubst < "$manifests/deployment.yaml" >> "$rendered/$namespace.yaml"
+done
+
+set -x
+# Four files at a time, one kubectl per file. kubectl prints one line per
+# object; its errors still reach the log.
+find "$rendered" -name '*.yaml' -print0 \\
+    | xargs --null --max-args 1 --max-procs 4 kubectl apply --server-side --force-conflicts --field-manager telescope-esan-static --filename \\
+    > /dev/null
+# A Deployment is Available once its Pod is Ready. Its Pod may not exist yet
+# right after the apply, so wait on the Deployments.
+kubectl wait deployments --all-namespaces --selector "telescope-attach-generation=$generation" --for=condition=Available --timeout=2h
+""")
+                        common.RecordCurrentTime("ATTACH_END_TIME")
+                        recordScaleState("$(DISK_TOTAL)", "\${{ parameters.attach_target_total }}")
+                    ]
+                }
+            ]
         }
         ap.Stage {
-            stage = "attach"
-            displayName = "Create PV/PVC and attach Pods"
-            dependsOn = ["validate_cluster", "provision", "repair"]
-            condition = "and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.repair.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_attach }})"
-            jobs = [job.Job {
-                job = "attach_static_volumes"
-                displayName = "Attach successful static volumes"
-                timeoutInMinutes = 1440
-                steps = [
-                    ensureResultDirectories(),
-                    azCli(
-                        "Prepare cluster access and Python",
-                        prepareAgentScript,
-                        {PARAM_CLUSTER_ID = "\${{ parameters.cluster_id }}"}),
-                    azCli(
-                        "Plan or attach static volumes",
-                        attachScript,
-                        {
-                            PARAM_ATTACH_LIMIT = "\${{ parameters.attach_limit }}"
-                            PARAM_INCLUDE_SAN_NAMES = "\${{ parameters.include_san_names }}"
-                            PARAM_PODS_PER_NODE = "\${{ parameters.pods_per_node }}"
-                            PARAM_POD_IMAGE = "\${{ parameters.pod_image }}"
-                            PARAM_POD_CPU_REQUEST = "\${{ parameters.pod_cpu_request }}"
-                            PARAM_POD_MEMORY_REQUEST = "\${{ parameters.pod_memory_request }}"
-                            PARAM_ATTACH_TIMEOUT_SECONDS = "\${{ parameters.attach_timeout_seconds }}"
-                        }),
-                    publishArtifact("${RESULT_ROOT}/attach", "elastic-san-attach"),
-                    cleanupAgent(),
-                ]
-            }]
-        }
-        ap.Stage {
-            stage = "delete"
-            displayName = "Delete this run's Elastic SAN resources"
-            dependsOn = ["validate_cluster", "provision", "repair", "attach"]
-            condition = "and(in(dependencies.validate_cluster.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.provision.result, 'Succeeded', 'SucceededWithIssues'), in(dependencies.repair.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.attach.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_delete }})"
-            jobs = [job.Job {
-                job = "delete_static_volumes"
-                displayName = "Delete provisioned SANs and volumes"
-                timeoutInMinutes = 2880
-                steps = [
-                    ensureResultDirectories(),
-                    downloadProvisionArtifact(),
-                    azCli(
-                        "Prepare cluster access and Python",
-                        prepareAgentScript,
-                        {PARAM_CLUSTER_ID = "\${{ parameters.cluster_id }}"}),
-                    azCli(
-                        "Delete provisioned SANs and volumes",
-                        deleteScript,
-                        {
-                            PARAM_MAX_VOLUME_WRITES_PER_HOUR = "\${{ parameters.max_volume_writes_per_hour }}"
-                            PARAM_MAX_VOLUME_WRITES_PER_BURST = "\${{ parameters.max_volume_writes_per_burst }}"
-                            PARAM_BURST_WINDOW_SECONDS = "\${{ parameters.burst_window_seconds }}"
-                        }),
-                    publishArtifact("${RESULT_ROOT}/delete", "elastic-san-delete"),
-                    cleanupAgent(),
-                ]
-            }]
+            stage = "cleanup_resource_group"
+            displayName = "Delete AKS resource group"
+            dependsOn = ["create_cluster", "provision_disk", "attach_pod"]
+            condition = "and(always(), \${{ parameters.run_cleanup_resource_group }})"
+            jobs = [
+                job.Job {
+                    job = "cleanup"
+                    displayName = "Delete resource group"
+                    timeoutInMinutes = 2880
+                    steps = [
+                        resolveCluster
+                        azure.DeleteResourceGroup(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "$(CLUSTER_RESOURCE_GROUP)",
+                            "$(CLUSTER_SUBSCRIPTION)",
+                            # Not the default always(): without a resolved
+                            # resource group there is nothing to delete.
+                            condition = "succeeded()")
+                    ]
+                }
+            ]
         }
     ]
 }

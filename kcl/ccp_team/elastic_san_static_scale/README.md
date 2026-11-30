@@ -1,126 +1,178 @@
-# Elastic SAN Static Scale Pipeline
+# Elastic SAN static scale
 
-This Azure DevOps pipeline grows static Azure Elastic SAN volumes for an existing AKS cluster,
-records provisioning time and success rate, and optionally creates static PV/PVC/Pod attachments
-in a separate stage.
+Grows the number of Azure Elastic SAN volumes on one AKS cluster to a target total, staying
+under the Azure Resource Manager (ARM) throttles, in two independently runnable stages:
 
-## Identity and resume model
+1. **Provision disks** creates the Elastic SAN volumes for the new index range, recreates any
+   that fail, creates one static PV/PVC pair per volume, and waits for every new PVC to be Bound.
+2. **Attach Pods** creates one Deployment per PVC and waits for every new Pod to be Ready.
 
-- `cluster_id` accepts only the full AKS ARM resource ID. The subscription ID, resource group,
-  and cluster name are parsed from that single value.
-- The pipeline resolves that identifier with Bash (`az aks` + `jq`) and passes the resulting
-  `cluster.json` contract to the Python provision and attach workers.
-- Managed SAN names use the fixed `tel-esan` prefix and are derived from the cluster UID.
-- Azure tags persist ownership, SAN index, and geometry across pipeline runs.
-- Volume-group network ACLs use all subnet IDs discovered from AKS agent-pool metadata.
-- Existing `san.csi.azure.com` PV handles and volumes in tagged SANs are unioned and deduplicated.
-- Raising `target_total_volumes` adds only the missing objects. A full SAN is never modified;
-  another SAN is created automatically.
+Azure DevOps reports the duration of each stage. The cluster is an existing one (`cluster_id`)
+or one that the optional **Create AKS cluster** stage creates first (`create_cluster`).
 
-For example, if the cluster already has 20,000 ESAN PVs and the target is 40,000, the default
-`200 groups x 100 volumes` geometry plans one new 20,000-volume SAN.
+## Layout
 
-For the current scale cluster, queue the generated pipeline first with:
+| File | Purpose |
+|---|---|
+| [pipeline.k](./pipeline.k) | Pipeline definition: parameters, stages, and the Bash script of every `az` and `kubectl` step |
+| [job_steps.k](./job_steps.k) | Steps shared by the jobs: resolve the cluster, read the scale state, record the scale state |
+| [manifests/](./manifests) | `envsubst` templates for the PV/PVC pair and the Deployment of one volume |
+| [py/provision.py](./py/provision.py) | Decides which SANs, volume groups and volumes to create, and repairs the volumes that fail |
+| [py/arm_client.py](./py/arm_client.py) | ARM client: rate limiters and retries |
+| [py/test_provision.py](./py/test_provision.py) | Tests for both Python files against an in-memory ARM |
+| [py/requirements.txt](./py/requirements.txt) | Python dependency of the two files |
 
-```text
-cluster_id: /subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/acstor-160k-sea/providers/Microsoft.ContainerService/managedClusters/aksacstor160ksea
-run_provision: true
-run_repair: false
-run_attach: false
-target_total_volumes: 40000
-volume_groups_per_san: 200
-volumes_per_group: 100
-volume_size_gib: 1
-base_size_tib: 3
-extended_size_tib: 17
-availability_zone: 2
-max_volume_writes_per_hour: 3000
+Only the volume creation is Python: it sends tens of thousands of concurrent ARM calls that
+have to be retried and kept under two throttles. Everything else is Bash.
+
+[pipeline.yaml](./pipeline.yaml) is generated from the two `.k` files. Run both commands from the
+repository root; the tests need `aiohttp`:
+
+```bash
+kcl run kcl/ccp_team/elastic_san_static_scale -S output -o kcl/ccp_team/elastic_san_static_scale/pipeline.yaml
 ```
 
-The verified local read-only check for these values planned one new SAN,
-`tel-esan-fdad3da6-00`, with 20,000 new volume objects. For the long-term 120K target, the
-same layout plans five new 20K SANs from the current 20K baseline. The pipeline checks that the
-result fits the known 10-SAN regional quota before making writes.
+```bash
+python3 -m unittest discover --start-directory kcl/ccp_team/elastic_san_static_scale/py
+```
 
-## Select stages when queuing
+## Cluster requirements
 
-Azure DevOps displays these boolean parameters as checkboxes:
+- Node pools on the cluster's own subnet (`az aks create --vnet-subnet-id`), with the Storage
+  service endpoint enabled on that subnet. A volume group admits only the subnets named in its
+  rules, so Provision disks fails on a cluster that uses an AKS-managed virtual network.
+- Azure Container Storage with the Elastic SAN CSI driver (`san.csi.azure.com`), which attaches
+  the volumes to the Pods.
+- The role Azure Container Storage Operator for the cluster's kubelet identity on the node
+  resource group, where the SANs are.
+
+## Create AKS cluster
+
+With `create_cluster` set, the first stage creates a cluster that meets these requirements, and
+the later stages use it instead of `cluster_id`:
+
+- resource group and cluster `esan-static-<build ID>` in `southeastasia`, in the default
+  Telescope subscription;
+- virtual network `aks-vnet` with the subnet `nodes`, which has the `Microsoft.Storage`
+  service endpoint;
+- Microsoft Entra ID authentication with Azure RBAC and no local accounts, which the
+  subscription requires;
+- 10 `Standard_D16ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods;
+- Azure Container Storage with Elastic SAN, with the memory limits of the CSI sidecars raised.
+
+The **Resolve AKS cluster** step of every job logs the cluster's resource ID. To keep working on
+the cluster in a later run, pass that ID as `cluster_id` and leave `create_cluster` unset.
+
+## Scale state
+
+The ConfigMap `kube-system/telescope-esan-static-scale` stores `diskTotal` and
+`attachedTotal`, with `attachedTotal <= diskTotal`. A cluster without the ConfigMap starts at
+zero. Targets only move forward:
+
+```text
+Provision disks: [diskTotal, disk_target_total)
+Attach Pods:     [attachedTotal, attach_target_total)
+```
+
+A total advances only after its stage fully succeeds: `diskTotal` after every new PVC is Bound,
+`attachedTotal` after every new Pod is Ready. A failed run can be retried with the same target;
+volumes that already exist and are Succeeded are kept, and Kubernetes objects are re-applied with
+server-side apply.
+
+## Deterministic resources
+
+The geometry is fixed at 200 volume groups of 100 volumes, so each SAN holds 20,000 volumes. The
+global index alone determines the SAN, volume group, volume, namespace, PV and PVC names
+(`plan_volumes` in [provision.py](./py/provision.py)). The Attach Pods stage derives the same
+names from the index in [pipeline.k](./pipeline.k), so the geometry must not change while
+clusters provisioned with it still exist.
+
+A SAN or volume group in the range that does not exist yet is created; a range that crosses a
+multiple of 20,000 starts the next SAN. One that already exists
+is used as it is; its settings are not compared with what the pipeline would create.
+
+## ARM rate limits
+
+Every ARM write and List call goes through a limiter in [arm_client.py](./py/arm_client.py):
+
+| Limiter | Pacing | Azure limit it stays under |
+|---|---|---|
+| `WRITE_WINDOWS` | 3,000 per 3,610 s, and 10 per second | about 3,600 writes per hour per subscription |
+| `LIST_WINDOWS` | 90 per 300 s | about 100 List calls per 5 minutes |
+
+Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write takes a new
+limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14 hours.
+
+## Queue parameters
 
 | Parameter | Behavior |
 |---|---|
-| `run_provision` | Create missing SANs, VGs, and static volumes |
-| `run_repair` | Delete Failed managed volumes and recreate the same names, up to four rounds |
-| `repair_scope` | `this_run` repairs only volumes in this run's Provision artifact; `all_managed` preserves the cluster-wide behavior |
-| `run_attach` | Create PV/PVC/Pod resources only for successful volumes not currently attached |
-| `run_delete` | Delete the SANs created by this run and the volumes it added to pre-existing SANs |
+| `create_cluster` | Create the AKS cluster first and use it; `cluster_id` is ignored |
+| `cluster_id` | ARM resource ID of the existing AKS cluster; required unless `create_cluster` is set |
+| `run_provision_disk` | Run the Provision disks stage |
+| `disk_target_total` | Desired total of Bound disks |
+| `run_attach_pod` | Run the Attach Pods stage |
+| `attach_target_total` | Desired total of attached Pods; cannot exceed `diskTotal` |
+| `run_cleanup_resource_group` | Delete the AKS resource group after the selected stages finish |
 
-The selected stages run in `provision -> repair -> attach -> delete` order. A stage can run by itself;
-skipped dependencies do not block it. Recommended sequences are:
+Example: provision and bind 40,000 disks, then attach 10,000 Pods. A later run can raise
+`attach_target_total` without rerunning Provision disks.
 
-- First run: select only `run_provision` to preserve the raw provisioning result.
-- Standalone Repair run: select only `run_repair` and use `repair_scope: all_managed`.
-- Scoped Repair run: select Provision + Repair and use `repair_scope: this_run`; Repair downloads
-  the same run's `provision-volumes.csv` and does not select historical failed volumes.
-- Attach run: select only `run_attach`; only successful managed volumes without an attached
-  `VolumeAttachment` in this AKS cluster are selected.
-- End-to-end run: select all three. Attach starts only if Repair succeeds.
-
-If no checkbox is selected, only cluster validation runs.
-
-`run_delete` is a scoped cleanup for the resources this run's Provision created. It reads the
-`elastic-san-provision` artifact from the same run, then deletes each SAN that Provision newly
-created (whole SAN, its volume groups, and volumes) and, for pre-existing SANs it only topped up,
-deletes just the volumes this run added. It requires `run_provision` to have run in the same
-queue (the Delete stage is skipped when Provision is skipped), only ever touches SANs tagged as
-managed for this cluster, and refuses to delete a volume still referenced by a cluster PV unless
-`--allow-attached` is set. Deletion results are published as the `elastic-san-delete` artifact.
-
-Provision, Repair, and Attach results are published as separate Azure DevOps pipeline artifacts.
-Provision records elapsed time and success rates for the run, each SAN, and each VG. Attach
-records selected unattached volumes, Ready Pods, and successful VolumeAttachments.
-
-## Important semantics
-
-- `target_total_volumes` is the desired count of unique volume **objects**, including existing
-  ESAN PV handles and pipeline-managed volumes not attached yet.
-- `volume_groups_per_san * volumes_per_group` must not exceed the enforced 20,000-volume SAN cap.
-- The default 3 TiB base + 17 TiB extended capacity holds 20,000 x 1 GiB volumes.
-- New SANs default to availability zone `2`; set `availability_zone` to an empty value when
-  zonal placement is not required or supported in the target region.
-- `max_volume_writes_per_hour` is a per-stage client-side rolling-window budget for SAN, VG,
-  Volume PUT, and Repair DELETE operations. The 3,610-second window defaults to 3,000 writes,
-  leaving 600 writes of headroom below the subscription's 3,600 writes/hour limit.
-- Writes are additionally paced to at most 20 requests per 1.1 seconds to stay below the
-  Storage RP one-second observation window. Idempotent PUT/DELETE requests retry transient
-  429 and 5xx responses, honoring `Retry-After`; every retry also consumes both budgets.
-- The limiter is local to one Provision or Repair job. Separate pipeline runs and stages do not
-  share counters, so do not overlap runs for the same subscription. Prefer a separate Repair run
-  after Provision when the preceding hour used the full write budget.
-- Raw `Succeeded`, `Failed`, and missing/nonterminal counts are preserved in the provision artifact.
-  With `repair_scope: this_run`, Repair rechecks only the volumes listed in that artifact against
-  their current ARM state. This scope requires Provision to run in the same pipeline.
-  Attach consumes only `Succeeded` volumes with a usable iSCSI target and excludes handles with
-  `VolumeAttachment.status.attached=true` in the target AKS cluster. Existing incomplete
-  PV/PVC/Pod resources remain eligible for reconciliation.
-- Attachment nodes must have room for `pods_per_node` additional Pods plus 10 reserved Pod
-  slots; candidates are ordered by their current scheduled-Pod count so existing
-  high-density nodes are avoided.
-- Failed volume repair is a separate optional stage, so the raw provisioning success rate remains
-  unchanged. Repair writes its own before/after summary and fails if volumes remain unrepaired
-  after four rounds.
-- Do not queue overlapping runs for the same AKS cluster. Provision, Repair, and Attach are
-  ordered within one run, but separate Azure DevOps runs do not share a cluster-level lock.
-
-## Generate YAML
-
-```bash
-kcl run kcl/ccp_team/elastic_san_static_scale/pipeline.k -S output \
-  -o kcl/ccp_team/elastic_san_static_scale/pipeline.yaml
+```text
+cluster_id: /subscriptions/.../resourceGroups/.../providers/Microsoft.ContainerService/managedClusters/...
+run_provision_disk: true
+disk_target_total: 40000
+run_attach_pod: true
+attach_target_total: 10000
+run_cleanup_resource_group: false
 ```
 
-Run unit tests with:
+## Provision disks
 
-```bash
-python3 -m unittest \
-  kcl/ccp_team/elastic_san_static_scale/test_elastic_san_static_scale.py
-```
+The job first gets cluster credentials and converts the kubeconfig with `kubelogin`, so `kubectl`
+logs in to a Microsoft Entra ID cluster as the pipeline's service connection. It then handles only
+the new index range:
+
+1. **Read cluster and scale state** reads the cluster's UID and the ConfigMap, and passes them
+   to the later steps as job variables.
+2. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
+   1. creates the SANs and volume groups of the range that do not exist yet;
+   2. lists the volumes of those volume groups to see what already exists;
+   3. for up to five rounds, deletes Failed volumes, creates Missing ones, and waits for them to
+      settle;
+   4. writes one line per volume (names and iSCSI target) to a file for the next step.
+3. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
+   a time, and waits up to an hour for every new PVC to be Bound.
+4. **Record scale state** advances `diskTotal`.
+
+If volumes are still not Succeeded after the five rounds, the step fails and logs one
+`[unfinished] <volume ID> state=<state>` line per volume.
+
+The job log has `PROVISION_START_TIME`, `BIND_START_TIME` (also the time provisioning ended)
+and `BIND_END_TIME`; the attach job has `ATTACH_START_TIME` and `ATTACH_END_TIME`.
+
+Volumes are 1 GiB in availability zone 2. A new SAN has 3 TiB base plus 17 TiB extended capacity.
+Base capacity costs more because it sets the SAN's IOPS and throughput; 3 TiB leaves headroom for
+concurrent attach and mount operations, and extended capacity supplies the rest.
+
+## Attach Pods
+
+The **Create Deployments and wait for Pod Ready** step derives Deployment and PVC names from the
+index range, writes one manifest file per namespace, applies them four at a time, and waits up to
+two hours for the Pods to be Ready. **Record scale state** then advances `attachedTotal`. Each Deployment has one replica and
+uses `Recreate`, so a rollout never runs two Pods on the same ReadWriteOnce volume. The Pod only
+holds the mount: it requests `10m` CPU and `20Mi` memory and has no node selector or topology
+constraint.
+
+## Failure messages
+
+An attach target outside `[attachedTotal, diskTotal]` fails the attach step with
+`FAILED ELASTIC SAN SCALE CHECK: <reason>`. A wait that times out fails with `kubectl wait`'s own
+`timed out waiting for the condition` lines, one per object.
+
+## Resource-group cleanup
+
+`run_cleanup_resource_group` defaults to `false`. When set, the cleanup stage runs even if an
+earlier stage failed and deletes the cluster's resource group, which removes the AKS cluster,
+its node resource group with the Elastic SANs, and the virtual network of a cluster created by
+`create_cluster`. Use it only for disposable benchmark clusters.

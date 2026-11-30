@@ -1,0 +1,51 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tesan-deploy-${name_suffix}
+  namespace: ${namespace}
+  labels:
+    telescope-workload: elastic-san-static-scale
+    telescope-cluster: "${CLUSTER_LABEL}"
+    telescope-volume-index: "${index}"
+    telescope-attach-generation: "${generation}"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 0
+  # The volume is ReadWriteOnce, so a rollout must never run the old and the
+  # new Pod at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      telescope-workload: elastic-san-static-scale
+      telescope-cluster: "${CLUSTER_LABEL}"
+      telescope-volume-index: "${index}"
+  template:
+    metadata:
+      labels:
+        telescope-workload: elastic-san-static-scale
+        telescope-cluster: "${CLUSTER_LABEL}"
+        telescope-volume-index: "${index}"
+        telescope-attach-generation: "${generation}"
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: volume-holder
+        image: ${BUSYBOX_IMAGE}
+        command: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"]
+        # The Pod only holds the mount; small requests let tens of thousands
+        # of them schedule.
+        resources:
+          requests:
+            cpu: 10m
+            memory: 20Mi
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: tesan-pvc-${name_suffix}
