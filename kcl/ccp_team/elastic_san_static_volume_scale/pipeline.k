@@ -156,12 +156,12 @@ az k8s-extension update \\
                             displayName = "Install Python dependencies"
                             bash = """
 python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \\
-    --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/requirements.txt"
+    --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
 """
                         }
                         common.RecordCurrentTime("PROVISION_START_TIME")
                         azure.AzCli(const.DEFAULT_SERVICE_CONNECTION, "Provision Elastic SAN volumes", script = """
-PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/provision.py" \\
+PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
     --disk-total "$(DISK_TOTAL)" \\
     --disk-target-total \${{ parameters.disk_target_total }}
@@ -178,7 +178,7 @@ fi
 
 # One trace line per command would bury the log under the per-volume loop.
 set +x
-manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
 # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
@@ -233,7 +233,7 @@ fi
 
 # One trace line per command would bury the log under the per-volume loop.
 set +x
-manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
 # One file per namespace: up to 100 Deployments.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"

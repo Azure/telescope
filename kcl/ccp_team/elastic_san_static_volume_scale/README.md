@@ -1,4 +1,4 @@
-# Elastic SAN static scale
+# Elastic SAN static volume scale
 
 Grows the number of Azure Elastic SAN volumes on one AKS cluster to a target total, staying
 under the Azure Resource Manager (ARM) throttles, in two independently runnable stages:
@@ -9,6 +9,23 @@ under the Azure Resource Manager (ARM) throttles, in two independently runnable 
 
 Azure DevOps reports the duration of each stage. The cluster is an existing one (`cluster_id`)
 or one that the optional **Create AKS cluster** stage creates first (`create_cluster`).
+
+## Static provisioning
+
+The volumes are statically provisioned: the pipeline creates each Elastic SAN volume itself
+through ARM, then creates a PersistentVolume that points at it and a PersistentVolumeClaim
+that names that PersistentVolume ([manifests/pv-pvc.yaml](./manifests/pv-pvc.yaml)). Both have an
+empty `storageClassName`, so no StorageClass is involved and the CSI driver's provisioner never
+creates a volume. The driver (`san.csi.azure.com`) only attaches and mounts the volumes for the
+Pods.
+
+With dynamic provisioning, the driver would create the volumes from the PVCs, at its own pace
+and with its own retries. Creating them in the pipeline keeps the ARM calls under the
+subscription's write limit and makes every name a function of the volume's index, so a run can
+be retried or continued.
+
+The PersistentVolumes have the reclaim policy `Retain`: deleting a PVC or PV leaves the Elastic
+SAN volume in place.
 
 ## Layout
 
@@ -29,11 +46,11 @@ have to be retried and kept under two throttles. Everything else is Bash.
 repository root; the tests need `aiohttp`:
 
 ```bash
-kcl run kcl/ccp_team/elastic_san_static_scale -S output -o kcl/ccp_team/elastic_san_static_scale/pipeline.yaml
+kcl run kcl/ccp_team/elastic_san_static_volume_scale -S output -o kcl/ccp_team/elastic_san_static_volume_scale/pipeline.yaml
 ```
 
 ```bash
-python3 -m unittest discover --start-directory kcl/ccp_team/elastic_san_static_scale/py
+python3 -m unittest discover --start-directory kcl/ccp_team/elastic_san_static_volume_scale/py
 ```
 
 ## Cluster requirements

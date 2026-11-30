@@ -253,7 +253,7 @@ stages:
       displayName: Read cluster and scale state
     - bash: |
         python3 -m pip install --disable-pip-version-check --target "$(Agent.TempDirectory)/python-deps" \
-            --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/requirements.txt"
+            --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
       displayName: Install Python dependencies
     - bash: |
         set -exo pipefail
@@ -268,7 +268,7 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/py/provision.py" \
+          PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \
               --cluster-id "$(CLUSTER_ID)" \
               --disk-total "$(DISK_TOTAL)" \
               --disk-target-total ${{ parameters.disk_target_total }}
@@ -295,7 +295,7 @@ stages:
 
           # One trace line per command would bury the log under the per-volume loop.
           set +x
-          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
           # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
           rendered="$(Agent.TempDirectory)/rendered"
           mkdir "$rendered"
@@ -431,7 +431,7 @@ stages:
 
           # One trace line per command would bury the log under the per-volume loop.
           set +x
-          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_scale/manifests"
+          manifests="$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests"
           # One file per namespace: up to 100 Deployments.
           rendered="$(Agent.TempDirectory)/rendered"
           mkdir "$rendered"
