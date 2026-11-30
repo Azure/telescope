@@ -80,6 +80,10 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
         "--group_reporting"
     ]
 
+    container = {"name": "fio", "command": fio_command}
+    if image := os.getenv("FIO_IMAGE"):
+        container["image"] = image
+
     os.makedirs(result_dir, exist_ok=True)
     job_node_mapping = []  # Store job names and their corresponding nodes
 
@@ -97,7 +101,7 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
             "spec": {
                 "template": {
                     "spec": {
-                        "containers": [{"name": "fio", "command": fio_command}],
+                        "containers": [container],
                         "nodeSelector": {
                             "kubernetes.io/hostname": node_name
                         },

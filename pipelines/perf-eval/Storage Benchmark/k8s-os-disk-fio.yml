@@ -122,6 +122,7 @@ stages:
             m7i.4xlarge:
               k8s_machine_type: m7i.4xlarge
               storage_name: os-disk
+              fio_image: 891516228446.dkr.ecr.us-west-2.amazonaws.com/telescope-benchmarks:fio-3.40
               desired_nodes: 3
           max_parallel: 1
           timeout_in_minutes: 120

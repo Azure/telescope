@@ -23,6 +23,7 @@ class TestFio(unittest.TestCase):
     @patch("fio.fio.os.makedirs")
     @patch("subprocess.run")
     @patch("builtins.open", new_callable=mock_open)
+    @patch.dict("os.environ", FIO_IMAGE="example.registry/fio:3.40")
     def test_execute_success(
         self, mock_open_file, mock_run, mock_makedirs, mock_yaml_dump, mock_k8s_client
     ):
@@ -68,6 +69,8 @@ class TestFio(unittest.TestCase):
 
         # Verify the yaml patch was written (once per node)
         mock_yaml_dump.assert_called_once()
+        job_patch = mock_yaml_dump.call_args.args[0]
+        self.assertEqual(job_patch["spec"]["template"]["spec"]["containers"][0]["image"], "example.registry/fio:3.40")
 
         # Verify subprocess.run was called twice (create and delete commands)
         self.assertEqual(mock_run.call_count, 2)
