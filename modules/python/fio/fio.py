@@ -84,7 +84,6 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
     ]
 
     os.makedirs(result_dir, exist_ok=True)
-    overlay = shlex.quote(os.path.join(kustomize_dir, "overlays", storage_name, "deployment"))
     job_node_mapping = []  # Store job names and their corresponding nodes
 
     for i, node in enumerate(fio_nodes):
@@ -115,6 +114,7 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
         with open(patch_file, "w", encoding="utf-8") as f:
             yaml.dump(patch, f)
 
+        overlay = shlex.quote(os.path.join(kustomize_dir, "overlays", storage_name, "deployment"))
         create_command = f"kubectl kustomize {overlay} | name={job_name} envsubst | kubectl apply -f -"
         logger.info("Running command: %s", create_command)
         subprocess.run(["bash", "-o", "pipefail", "-c", create_command], check=True)
