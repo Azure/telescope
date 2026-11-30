@@ -21,9 +21,9 @@ stages:
             image: "ghcr.io/azure/clusterloader2:v20250513"
           topology: image-pull
           matrix:
-            image-pull-500nodes:
-              desired_nodes: 504
-              node_count: 500
+            image-pull-1000nodes:
+              desired_nodes: 1004
+              node_count: 1000
               max_pods: 7
               repeats: 1
               operation_timeout: 80m
@@ -42,4 +42,4 @@ stages:
           max_parallel: 1
           credential_type: service_connection
           ssh_key_enabled: false
-          timeout_in_minutes: 100
+          timeout_in_minutes: 240
