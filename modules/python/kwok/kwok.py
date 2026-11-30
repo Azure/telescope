@@ -119,12 +119,8 @@ class KWOK(ABC):
         response = execute_with_retries(requests.get, stage_fast_yaml_url, timeout=30)
         response.raise_for_status()
         stages = [doc for doc in yaml.safe_load_all(response.text) if doc]
-        heartbeat = next(
-            stage for stage in stages
-            if stage["metadata"]["name"] == "node-heartbeat-with-lease"
-        )
         # KWOK's jitter field is the upper bound, not an additional delay.
-        heartbeat["spec"]["delay"].update(
+        next(doc for doc in stages if doc["metadata"]["name"] == "node-heartbeat-with-lease")["spec"]["delay"].update(
             durationMilliseconds=300000,
             jitterDurationMilliseconds=305000,
         )
