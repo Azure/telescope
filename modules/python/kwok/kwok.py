@@ -902,8 +902,7 @@ def main():
         "--node-heartbeat-jitter-duration-seconds",
         type=int,
         default=DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS,
-        help="Node heartbeat interval upper bound in seconds, not an additional delay "
-             f"(default: {DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS}).",
+        help=f"Node heartbeat interval upper bound in seconds, not an additional delay (default: {DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS}).",
     )
     parser.add_argument(
         "--pod-play-stage-parallelism",
