@@ -1,7 +1,7 @@
 # Elastic SAN static volume scale
 
-Grows the number of Azure Elastic SAN volumes on one AKS cluster to a target total, staying
-under the Azure Resource Manager (ARM) throttles, in two independently runnable jobs:
+Provisions 1,500 Azure Elastic SAN volumes on one AKS cluster and attaches each to a Pod,
+staying under the Azure Resource Manager (ARM) throttles, in two jobs:
 
 1. **Provision volumes** creates the Elastic SAN volumes for the new index range, recreates any
    that fail, creates one static PV/PVC pair per volume, and waits for every new PVC to be Bound.
@@ -76,29 +76,36 @@ the later jobs use it instead of `cluster_id`:
   subscription requires;
 - a system node pool of 2 `Standard_D8ds_v6` nodes with the taint
   `CriticalAddonsOnly=true:NoSchedule`, so the attach Pods never run on it;
-- the user node pool `workload` for the attach Pods: 10 `Standard_D8ds_v6` nodes of 250 Pods
-  each, enough for 2,500 attached Pods. The count is fixed to use little of the subscription's
-  quota; change it in a pull request if a run needs more;
+- the user node pool `workload` for the attach Pods: 10 `Standard_D8ds_v6` nodes, sized in
+  [Scale](#scale);
 - Azure Container Storage with Elastic SAN, with the memory limits of the CSI sidecars raised.
 
 The **Resolve AKS cluster** step of every job logs the cluster's resource ID. To keep working on
 the cluster in a later run, pass that ID as `cluster_id` and leave `create_cluster` unset.
 
+## Scale
+
+The number of volumes and of attached Pods is `TARGET_TOTAL` in [pipeline.k](./pipeline.k),
+1,500: the `workload` node pool has 10 nodes, with 150 attach Pods on each. The pool is that
+small to use little of the subscription's quota. For a larger run, change the node count and
+`TARGET_TOTAL` in a pull request.
+
 ## Scale state
 
 The ConfigMap `kube-system/telescope-esan-static-scale` stores `volumeTotal` and
 `attachedTotal`, with `attachedTotal <= volumeTotal`. A cluster without the ConfigMap starts at
-zero. Targets only move forward:
+zero. Each job handles only the indexes its total has not reached:
 
 ```text
-Provision volumes: [volumeTotal, volume_target_total)
-Attach Pods:       [attachedTotal, attach_target_total)
+Provision volumes: [volumeTotal, TARGET_TOTAL)
+Attach Pods:       [attachedTotal, TARGET_TOTAL)
 ```
 
 A total advances only after its job fully succeeds: `volumeTotal` after every new PVC is Bound,
-`attachedTotal` after every new Pod is Ready. A failed run can be retried with the same target;
-volumes that already exist and are Succeeded are kept, and Kubernetes objects are re-applied with
-server-side apply.
+`attachedTotal` after every new Pod is Ready. A failed run can be queued again; volumes that
+already exist and are Succeeded are kept, and Kubernetes objects are re-applied with server-side
+apply. A run on a cluster that has reached `TARGET_TOTAL` changes nothing, and after
+`TARGET_TOTAL` is raised a run adds only the difference.
 
 ## Deterministic resources
 
@@ -125,7 +132,8 @@ Every ARM write and List call waits for a slot of a
 | `LIST_RATES` | 90 per 300 s | about 100 List calls per 5 minutes |
 
 Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write or a List
-takes a new limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14 hours.
+takes a new limiter slot. At 3,000 writes per hour, 1,500 volumes take about half an hour and
+40,000 would take about 14 hours.
 
 ## Queue parameters
 
@@ -133,19 +141,7 @@ takes a new limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14
 |---|---|
 | `create_cluster` | Create the AKS cluster first and use it; `cluster_id` is ignored |
 | `cluster_id` | ARM resource ID of the existing AKS cluster; required unless `create_cluster` is set |
-| `volume_target_total` | Desired total of Bound volumes; 0, the default, skips the Provision volumes job |
-| `attach_target_total` | Desired total of attached Pods, at most `volumeTotal`; 0, the default, skips the Attach Pods job |
 | `run_cleanup_resource_group` | Delete the AKS resource group after the other jobs finish |
-
-Example: provision and bind 40,000 volumes, then attach 10,000 Pods. A later run can raise
-`attach_target_total` and leave `volume_target_total` at 0.
-
-```text
-cluster_id: /subscriptions/.../resourceGroups/.../providers/Microsoft.ContainerService/managedClusters/...
-volume_target_total: 40000
-attach_target_total: 10000
-run_cleanup_resource_group: false
-```
 
 ## Provision volumes
 
@@ -187,8 +183,8 @@ has no node selector or topology constraint.
 ## Failure messages
 
 The pipeline's own checks fail with `FAILED ELASTIC SAN SCALE CHECK: <reason>`: a `cluster_id`
-that is not an AKS resource ID, a ConfigMap without both totals, and an attach target outside
-`[attachedTotal, volumeTotal]`. A wait that times out fails with `kubectl wait`'s own
+that is not an AKS resource ID, a ConfigMap without both totals, and a `TARGET_TOTAL` outside
+`[attachedTotal, volumeTotal]` in the Attach Pods job. A wait that times out fails with `kubectl wait`'s own
 `timed out waiting for the condition` lines, one per object.
 
 ## Resource-group cleanup

@@ -6,6 +6,13 @@ import lib.steps.azure
 import lib.steps.common
 
 
+# How many volumes the Provision volumes job brings the cluster to, and how many
+# Pods the Attach Pods job attaches. The workload node pool has 10 nodes, and
+# 150 Pods on each make 1,500. The pool is that small to use little of the
+# subscription's quota; for a larger run, change the node count and this total
+# in a pull request.
+TARGET_TOTAL = 1500
+
 # resolveCluster, prepareCluster, recordScaleState and applyManifests are in
 # job_steps.k.
 output = ap.Pipeline {
@@ -31,18 +38,6 @@ output = ap.Pipeline {
             displayName = "Delete the AKS resource group after the run"
             type = "boolean"
             default = False
-        }
-        ap.Parameter {
-            name = "volume_target_total"
-            displayName = "Desired total Bound Elastic SAN volumes (0 skips the Provision volumes job)"
-            type = "number"
-            default = 0
-        }
-        ap.Parameter {
-            name = "attach_target_total"
-            displayName = "Desired total attached Deployment Pods (0 skips the Attach Pods job)"
-            type = "number"
-            default = 0
         }
     ]
     jobs = [
@@ -106,10 +101,9 @@ az aks create \\
     --nodepool-taints CriticalAddonsOnly=true:NoSchedule \\
     --enable-azure-container-storage elasticSan
 """)
-                # The attach Pods run on this pool. 10 nodes of 250 Pods
-                # hold 2,500 attached Pods and use little of the
-                # subscription's quota. Change the count in a pull
-                # request if a run needs more.
+                # The attach Pods run on this pool, 150 of the
+                # TARGET_TOTAL on each node. maxPods is 250 because a
+                # node also runs system Pods.
                 azure.CreateNodePool(
                     const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_NAME)",
@@ -165,7 +159,7 @@ az k8s-extension update \\
             job = "provision_volume"
             displayName = "Provision volumes"
             dependsOn = ["create_cluster"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ gt(parameters.volume_target_total, 0) }})"
+            condition = "in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped')"
             # 48 hours instead of the default 60 minutes. Volume writes
             # are paced at 3,000 per hour, so 40,000 volumes alone take
             # about 14 hours.
@@ -190,7 +184,7 @@ python3 -m pip install \\
 PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
     --volume-total "$(VOLUME_TOTAL)" \\
-    --volume-target-total \${{ parameters.volume_target_total }} \\
+    --volume-target-total ${TARGET_TOTAL} \\
     --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
 """)
                 # Also the time provisioning ended.
@@ -213,7 +207,7 @@ set +x
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
 # Selects exactly the claims this run adds.
-export generation="$(VOLUME_TOTAL)-to-\${{ parameters.volume_target_total }}"
+export generation="$(VOLUME_TOTAL)-to-${TARGET_TOTAL}"
 export index namespace name_suffix san_name volume_handle target_iqn target_portal
 while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
     # The namespace goes first in its file, so one apply creates it before the
@@ -238,14 +232,14 @@ kubectl wait persistentvolumeclaims \\
     --timeout=1h
 """)
                 common.RecordCurrentTime("BIND_END_TIME")
-                recordScaleState("\${{ parameters.volume_target_total }}", "$(ATTACHED_TOTAL)")
+                recordScaleState("${TARGET_TOTAL}", "$(ATTACHED_TOTAL)")
             ]
         }
         job.Job {
             job = "attach_pod"
             displayName = "Attach Pods"
             dependsOn = ["create_cluster", "provision_volume"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ gt(parameters.attach_target_total, 0) }})"
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'))"
             # 48 hours instead of the default 60 minutes, like the
             # provision job: how long 40,000 Pods take to attach has
             # not been measured.
@@ -256,12 +250,11 @@ kubectl wait persistentvolumeclaims \\
                     const.DEFAULT_SERVICE_CONNECTION,
                     "Create Deployments and wait for Pod Ready",
                     """
-attach_target_total=\${{ parameters.attach_target_total }}
-if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(VOLUME_TOTAL) )); then
-    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
+if (( ${TARGET_TOTAL} < $(ATTACHED_TOTAL) || ${TARGET_TOTAL} > $(VOLUME_TOTAL) )); then
+    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total ${TARGET_TOTAL} must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
     exit 1
 fi
-if (( attach_target_total == $(ATTACHED_TOTAL) )); then
+if (( ${TARGET_TOTAL} == $(ATTACHED_TOTAL) )); then
     echo "No new Pods to attach"
     exit 0
 fi
@@ -272,10 +265,10 @@ set +x
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
 # Selects exactly the Deployments this run adds.
-export generation="$(ATTACHED_TOTAL)-to-$attach_target_total"
+export generation="$(ATTACHED_TOTAL)-to-${TARGET_TOTAL}"
 export index namespace name_suffix BUSYBOX_IMAGE="${const.BUSYBOX_IMAGE}"
-# One Deployment per volume index in [attachedTotal, attach_target_total).
-for (( index = $(ATTACHED_TOTAL); index < attach_target_total; index++ )); do
+# One Deployment per volume index in [attachedTotal, ${TARGET_TOTAL}).
+for (( index = $(ATTACHED_TOTAL); index < ${TARGET_TOTAL}; index++ )); do
     # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
     # volume group.
     printf -v name_suffix 'san-%03d-group-%03d-volume-%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
@@ -296,7 +289,7 @@ kubectl wait deployments \\
     --timeout=2h
 """)
                 common.RecordCurrentTime("ATTACH_END_TIME")
-                recordScaleState("$(VOLUME_TOTAL)", "\${{ parameters.attach_target_total }}")
+                recordScaleState("$(VOLUME_TOTAL)", "${TARGET_TOTAL}")
             ]
         }
         job.Job {

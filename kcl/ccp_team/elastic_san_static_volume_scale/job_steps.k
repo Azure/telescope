@@ -70,7 +70,7 @@ echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
 
 # The last step of a job: writes the totals the next run's prepareCluster
 # reads. It runs only if every step before it succeeded, so a failed run leaves
-# the totals as they were and can be queued again with the same target.
+# the totals as they were and can be queued again.
 recordScaleState = lambda volumeTotal: str, attachedTotal: str -> steps.Step {
     azure.AzCli(
         const.DEFAULT_SERVICE_CONNECTION,
