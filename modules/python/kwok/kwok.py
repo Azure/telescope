@@ -29,6 +29,9 @@ NODE_CREATE_INTERVAL_SECONDS = 0.05
 NODE_CREATE_REPORT_INTERVAL_SECONDS = 10
 DEFAULT_NODE_CREATE_WORKERS = 1
 DEFAULT_NODE_CREATE_QPS = 20.0
+# Match upstream stage-fast.yaml's node-heartbeat-with-lease interval.
+DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS = 600
+DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS = 610
 CONTROLLER_READY_TIMEOUT_SECONDS = 900
 CONTROLLER_READY_POLL_INTERVAL_SECONDS = 5
 NODE_LEASE_PARALLELISM = 200
@@ -61,6 +64,8 @@ class KWOK(ABC):
     cidr: str = DEFAULT_CIDR
     node_ip: str = DEFAULT_NODE_IP
     node_lease_duration_seconds: int = 40
+    node_heartbeat_duration_seconds: int | None = None
+    node_heartbeat_jitter_duration_seconds: int | None = None
     kube_connection_qps: float = DEFAULT_KUBE_CONNECTION_QPS
     kube_connection_burst: int = DEFAULT_KUBE_CONNECTION_BURST
     controller_cpu_request: str = DEFAULT_CONTROLLER_CPU_REQUEST
@@ -83,7 +88,7 @@ class KWOK(ABC):
         return response.json().get("tag_name")
 
     def _bootstrap_kwok(self, kwok_release, enable_metrics):
-        """Apply the shared KWOK bootstrap manifests and replace the configmap.
+        """Configure the Node heartbeat interval, apply KWOK manifests, and replace the ConfigMap.
 
         Returns the upstream kwok-controller Deployment as a V1Deployment
         for the caller to use as a template for per-shard controllers.
@@ -116,10 +121,23 @@ class KWOK(ABC):
             "V1Deployment",
         )
 
-        execute_with_retries(
-            self.k8s_client.apply_manifest_from_url,
-            stage_fast_yaml_url
-        )
+        response = execute_with_retries(requests.get, stage_fast_yaml_url, timeout=30)
+        response.raise_for_status()
+        stages = [doc for doc in yaml.safe_load_all(response.text) if doc]
+        delay = next(
+            doc for doc in stages
+            if doc["metadata"]["name"] == "node-heartbeat-with-lease"
+        )["spec"]["delay"]
+        if self.node_heartbeat_duration_seconds is not None:
+            delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
+        if self.node_heartbeat_jitter_duration_seconds is not None:
+            delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
+        for doc in stages:
+            execute_with_retries(
+                self.k8s_client.apply_manifest_from_file,
+                manifest_dict=doc,
+            )
+
         self._replace_config_map()
         if enable_metrics:
             metrics_usage_url = (f"https://github.com/{self.kwok_repo}/releases/"
@@ -877,6 +895,18 @@ def main():
         help="KWOK nodeLeaseDurationSeconds (default: 40).",
     )
     parser.add_argument(
+        "--node-heartbeat-duration-seconds",
+        type=int,
+        default=DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS,
+        help=f"Node heartbeat interval lower bound in seconds (default: {DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS}).",
+    )
+    parser.add_argument(
+        "--node-heartbeat-jitter-duration-seconds",
+        type=int,
+        default=DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS,
+        help=f"Node heartbeat interval upper bound in seconds, not an additional delay (default: {DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS}).",
+    )
+    parser.add_argument(
         "--pod-play-stage-parallelism",
         type=int,
         default=POD_PLAY_STAGE_PARALLELISM,
@@ -923,6 +953,8 @@ def main():
         controller_memory_limit=args.controller_memory_limit,
         node_selector=args.node_selector,
         node_lease_duration_seconds=args.node_lease_duration_seconds,
+        node_heartbeat_duration_seconds=args.node_heartbeat_duration_seconds,
+        node_heartbeat_jitter_duration_seconds=args.node_heartbeat_jitter_duration_seconds,
         pod_play_stage_parallelism=args.pod_play_stage_parallelism
     )
     if args.action == "create":
