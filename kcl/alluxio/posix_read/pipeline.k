@@ -61,8 +61,7 @@ output = ap.Pipeline {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             }
-            alluxio.RecordRunConfiguration(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.RecordRunConfiguration2(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 ALLUXIO_IMAGE_REPOSITORY
@@ -77,15 +76,13 @@ output = ap.Pipeline {
                 RESULT_DIR
                 alluxio.POSIX_BENCHMARK
             )
-            azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateResourceGroup2(
                 RESOURCE_GROUP
                 LOCATION
                 const.DEFAULT_SUBSCRIPTION_ID
             )
             # --enable-blob-driver installs the Blob CSI driver, which mounts BlobFuse2 for the first two sides.
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.AzCli2(
                 "Create cluster"
                 """
 az aks create \\
@@ -109,26 +106,22 @@ az aks create \\
   --yes
 """
             )
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateNodePool2(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 alluxio.POSIX_BENCHMARK.nodePools.client.pool
             )
-            azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.GetCredentials2(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.AzCli2(
                 "Convert kubeconfig to Entra ID login"
                 'kubelogin convert-kubeconfig -l azurecli'
             )
-            alluxio.ConfigureImagePullAccess(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.ConfigureImagePullAccess2(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 WORK_DIR
@@ -157,8 +150,7 @@ az aks create \\
             ) for part in alluxio.POSIX_SIDE_PARTS]
             # DACS phase. The DACS Cache selects its nodes by the label; its pods do not tolerate the Alluxio
             # workers' taint, so this pool has none. Its name differs from the Alluxio pool's (see DACS_NODE_POOL).
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateNodePool2(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
@@ -196,8 +188,7 @@ az aks create \\
                 alluxio.DACS_NODE_POOL
             )
             # Alluxio phase, on a new cache pool without the DACS label.
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateNodePool2(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
@@ -205,8 +196,7 @@ az aks create \\
             )
             # The pull Secrets created before the data set may be old by now and their token can expire; the
             # Alluxio images are pulled on new nodes in the next steps.
-            alluxio.ConfigureImagePullAccess(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.ConfigureImagePullAccess2(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 WORK_DIR
@@ -220,8 +210,7 @@ az aks create \\
                 RESULT_DIR
                 alluxio.POSIX_BENCHMARK.nodePools.worker.pool.count
             )
-            alluxio.InstallOperator(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.InstallOperator2(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 OPERATOR_IMAGE_REPOSITORY
@@ -239,8 +228,7 @@ az aks create \\
                 RESULT_DIR
             )
             # /posix is the alluxio.fuse.mount.alluxio.path of cluster.yaml.
-            alluxio.MountBlobStorage(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.MountBlobStorage2(
                 ACCOUNT
                 CONTAINER
                 "POSIX_READ_SAS"
@@ -276,8 +264,7 @@ az aks create \\
             )
             # Also the DACS servers, the DACS controller and prerequisite DaemonSet, and the Blob CSI node
             # driver, which mounts BlobFuse2 for the first two sides.
-            alluxio.CollectDiagnostics(
-                const.DEFAULT_SERVICE_CONNECTION
+            alluxio.CollectDiagnostics2(
                 WORK_DIR
                 RESULT_DIR
                 ["dacs-cache-system/", "kube-system/dacs-", "kube-system/csi-blob-node-"]
@@ -295,8 +282,7 @@ az aks create \\
                     artifact = "alluxio-posix-read-$(System.JobAttempt)"
                 }
             }
-            azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.DeleteResourceGroup2(
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 condition = "and(always(), eq(variables['SHOULD_CLEAN_UP_RESOURCE_GROUP'], 'true'))"

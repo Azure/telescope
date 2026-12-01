@@ -27,19 +27,16 @@ benchmarkJob = lambda region: str -> job.Job {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             }
-            azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.Login2(
                 const.DEFAULT_SUBSCRIPTION_ID
                 region
             )
-            azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateResourceGroup2(
                 cluster
                 region
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.AzCli2(
                 "Create Standard-tier cluster"
                 """
 az aks create \\
@@ -69,22 +66,19 @@ az aks create \\
   --yes
 """
             )
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.CreateNodePool2(
                 cluster
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 workerPool
             )
-            azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.GetCredentials2(
                 cluster
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 file=KUBECONFIG
             )
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.AzCli2(
                 "Wait for NoSchedule taint clearance"
                 """
 kubelogin convert-kubeconfig -l azurecli --kubeconfig "${KUBECONFIG}"
@@ -92,8 +86,7 @@ bash "$(Build.SourcesDirectory)/kcl/ccp_team/node-validation/wait-for-taint-clea
   "${KUBECONFIG}" "${workerPool.name}:${workerPool.count}"
 """
             )
-            azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
+            azure.DeleteResourceGroup2(
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 condition="and(always(), not(and(\${{ parameters.keep_failed_cluster }}, failed())))"

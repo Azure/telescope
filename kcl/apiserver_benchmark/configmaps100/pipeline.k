@@ -48,23 +48,19 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             },
-            azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.Login2(
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
-            azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.CreateResourceGroup2(
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.AzCli2(
                 "Create cluster",
                 createClusterScript),
-            azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.GetCredentials2(
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -73,8 +69,7 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 displayName = "Convert kubeconfig for Azure CLI login"
                 script = 'kubelogin convert-kubeconfig -l azurecli --kubeconfig "${KUBECONFIG_PATH}"'
             },
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.CreateNodePool2(
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -84,29 +79,25 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                     count = 3
                 }),
             kperf.InstallRunkperf(RUNNER_IMAGE),
-            kperf.RunKperfBenchmark(
-                const.DEFAULT_SERVICE_CONNECTION,
+            kperf.RunKperfBenchmark2(
                 "list_configmaps",
                 BENCHMARK_ARGS,
                 flowcontrol,
                 KUBECONFIG_PATH,
                 RUNNER_IMAGE,
                 RESULT_PATH),
-            kperf.CollectKperfResult(
-                const.DEFAULT_SERVICE_CONNECTION,
+            kperf.CollectKperfResult2(
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 CLUSTER,
                 BENCHMARK_ARGS,
                 flowcontrol,
                 inputPath = RESULT_PATH),
-            common.UploadResult(
-                const.DEFAULT_SERVICE_CONNECTION,
+            common.UploadResult2(
                 const.DEFAULT_STORAGE_ACCOUNT,
                 const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                 const.DEFAULT_STORAGE_CONTAINER),
-            azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.DeleteResourceGroup2(
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

@@ -69,23 +69,19 @@ output = ap.Pipeline {
                     displayName = "Install kubelogin"
                     inputs.kubeloginVersion = "latest"
                 },
-                azure.Login(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.Login2(
                     SUBSCRIPTION_ID,
                     LOCATION
                 ),
-                azure.CreateResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.CreateResourceGroup2(
                     RESOURCE_GROUP,
                     LOCATION,
                     SUBSCRIPTION_ID
                 ),
-                azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.AzCli2(
                     "Create cluster",
                     createClusterScript),
-                azure.CreateNodePool(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.CreateNodePool2(
                     CLUSTER,
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID,
@@ -94,26 +90,21 @@ output = ap.Pipeline {
                       sku = "Standard_D8S_v4",
                       count = 4,
                       taintPrefix = CL2_TAINT_PREFIX }),
-                azure.GetCredentials(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.GetCredentials2(
                     CLUSTER,
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID),
-                *k8s.CreateKwokNodes(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                *k8s.CreateKwokNodes2(
                     KWOK_NODE_COUNT,
                     params = {
                         "node-manifest-path": "$(Pipeline.Workspace)/s/kcl/example_pipeline/kwok-node.yaml"
                     }),
-                k8s.RunClusterLoader2(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                k8s.RunClusterLoader2_2(
                     CL2_NAMESPACE,
                     manifest = "kcl/example_pipeline/cl2.yaml"),
-                k8s.PrintCl2PodLogs(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                k8s.PrintCl2PodLogs2(
                     CL2_NAMESPACE),
-                azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.AzCli2(
                     "Collect cl2 pods status",
                     """
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -130,13 +121,11 @@ ${util.formatResult(cl2ResultJson)}
 EOF
 cat /tmp/run-result.json
 """),
-                common.UploadResult(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                common.UploadResult2(
                     const.DEFAULT_STORAGE_ACCOUNT,
                     const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                     const.DEFAULT_STORAGE_CONTAINER),
-                azure.DeleteResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.DeleteResourceGroup2(
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID)
             ]

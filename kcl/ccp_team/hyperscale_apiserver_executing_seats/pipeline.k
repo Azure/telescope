@@ -105,44 +105,36 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             },
-            azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.Login2(
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
-            azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.CreateResourceGroup2(
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.AzCli2(
                 "Create cluster",
                 createClusterScript),
-            azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.GetCredentials2(
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID),
-            azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.AzCli2(
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli"),
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.CreateNodePool2(
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 cl2Pool),
-            azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.CreateNodePool2(
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 KWOK_POOL),
-            *k8s.CreateKwokNodes(
-                const.DEFAULT_SERVICE_CONNECTION,
+            *k8s.CreateKwokNodes2(
                 15000,
                 continueOnError = True,
                 params = {
@@ -171,15 +163,12 @@ if grep -q '__CL2_[A-Z_]*__' cl2-rendered.yaml; then
 fi
 """
             },
-            k8s.RunClusterLoader2(
-                const.DEFAULT_SERVICE_CONNECTION,
+            k8s.RunClusterLoader2_2(
                 "clusterloader2",
                 manifest = "${cl2Directory}/cl2-rendered.yaml"),
-            k8s.PrintCl2PodLogs(
-                const.DEFAULT_SERVICE_CONNECTION,
+            k8s.PrintCl2PodLogs2(
                 "clusterloader2"),
-            azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
+            azure.DeleteResourceGroup2(
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

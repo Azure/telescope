@@ -77,37 +77,30 @@ output = ap.Pipeline {
                     displayName = "Install kubelogin"
                     inputs.kubeloginVersion = "latest"
                 },
-                azure.Login(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.Login2(
                     const.DEFAULT_SUBSCRIPTION_ID,
                     LOCATION),
-                azure.CreateResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.CreateResourceGroup2(
                     RESOURCE_GROUP,
                     LOCATION,
                     const.DEFAULT_SUBSCRIPTION_ID),
-                azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.AzCli2(
                     "Create AKS cluster",
                     createClusterScript),
-                azure.GetCredentials(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.GetCredentials2(
                     CLUSTER,
                     RESOURCE_GROUP,
                     const.DEFAULT_SUBSCRIPTION_ID,
                     "$(Pipeline.Workspace)/kubeconfig"),
                 common.InstallKcl(),
-                azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.AzCli2(
                     "Schedule pause pod and measure startup",
                     scheduleAndMeasureScript),
-                common.UploadResult(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                common.UploadResult2(
                     const.DEFAULT_STORAGE_ACCOUNT,
                     const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                     const.DEFAULT_STORAGE_CONTAINER),
-                azure.DeleteResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
+                azure.DeleteResourceGroup2(
                     RESOURCE_GROUP,
                     const.DEFAULT_SUBSCRIPTION_ID),
             ]
