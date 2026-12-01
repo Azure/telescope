@@ -122,8 +122,8 @@ Every ARM write and List call goes through a limiter in [arm_client.py](./py/arm
 | `WRITE_WINDOWS` | 3,000 per 3,610 s, and 10 per second | about 3,600 writes per hour per subscription |
 | `LIST_WINDOWS` | 90 per 300 s | about 100 List calls per 5 minutes |
 
-Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write takes a new
-limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14 hours.
+Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write or a List
+takes a new limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14 hours.
 
 ## Queue parameters
 

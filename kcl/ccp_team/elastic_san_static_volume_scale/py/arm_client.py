@@ -156,11 +156,13 @@ class ArmClient:
         method: str,
         resource_id_or_url: str,
         payload: dict[str, Any] | None = None,
+        is_list: bool = False,
     ) -> dict[str, Any]:
         """Call ARM, retrying throttled and transient failures.
 
-        Every PUT or DELETE attempt, retries included, takes a slot from the
-        write limiter, so callers never pace writes themselves.
+        Every attempt, retries included, takes a slot from the write limiter
+        if it is a PUT or DELETE, and from the List limiter if `is_list`, so
+        callers never pace requests themselves.
         """
         url = resource_id_or_url
         if not url.startswith("https://"):
@@ -169,6 +171,8 @@ class ArmClient:
         for attempt in range(1, attempts + 1):
             if method != "GET":
                 await self.write_limiter.acquire()
+            elif is_list:
+                await self.list_limiter.acquire()
             status, headers, text = await self._send_request_once(method, url, payload)
             if 200 <= status < 300:
                 return json.loads(text) if text else {}
@@ -192,8 +196,7 @@ class ArmClient:
         items: list[dict[str, Any]] = []
         next_url: str | None = resource_id
         while next_url:
-            await self.list_limiter.acquire()
-            page = await self.request("GET", next_url)
+            page = await self.request("GET", next_url, is_list=True)
             items.extend(page.get("value", []))
             next_url = page.get("nextLink")
         return items

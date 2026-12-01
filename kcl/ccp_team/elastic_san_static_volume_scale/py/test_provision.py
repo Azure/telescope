@@ -207,6 +207,12 @@ class RequestTest(unittest.TestCase):
         self.assertEqual(items, [{"name": "v0"}])
         self.assertEqual(len(self.client.list_limiter.admitted[0]), 1)
 
+    def test_throttled_list_is_rate_limited_again(self):
+        self.client.statuses = [(429, {"retry-after": "7"})]
+        asyncio.run(self.client.list_all("/sans/a/volumes"))
+        self.assertEqual(self.slept, [7.0])
+        self.assertEqual(len(self.client.list_limiter.admitted[0]), 2)
+
 
 class ProvisionTest(unittest.TestCase):
     def setUp(self):

@@ -119,11 +119,24 @@ class Volume:
     san_index: int
     san_name: str
     san_id: str
-    group_name: str
-    group_id: str
-    name: str
     state: str = UNKNOWN
     storage_target: dict[str, Any] | None = None
+
+    @property
+    def group_index(self) -> int:
+        return self.index % VOLUMES_PER_SAN // VOLUMES_PER_GROUP
+
+    @property
+    def group_name(self) -> str:
+        return f"vg-{self.group_index:03d}"
+
+    @property
+    def group_id(self) -> str:
+        return f"{self.san_id}/volumeGroups/{self.group_name}"
+
+    @property
+    def name(self) -> str:
+        return f"vol-{self.index % VOLUMES_PER_GROUP:04d}"
 
     @property
     def id(self) -> str:
@@ -148,16 +161,12 @@ def plan_volumes(
             f"/resourceGroups/{cluster.node_resource_group}"
             f"/providers/Microsoft.ElasticSan/elasticSans/{san_name}"
         )
-        group_name = f"vg-{index % VOLUMES_PER_SAN // VOLUMES_PER_GROUP:03d}"
         volumes.append(
             Volume(
                 index=index,
                 san_index=san_index,
                 san_name=san_name,
                 san_id=san_id,
-                group_name=group_name,
-                group_id=f"{san_id}/volumeGroups/{group_name}",
-                name=f"vol-{index % VOLUMES_PER_GROUP:04d}",
             )
         )
     return volumes
@@ -333,8 +342,7 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
     target = volume.storage_target
     if not target:
         raise RuntimeError(f"{volume.id} has no storage target")
-    group_index = volume.index % VOLUMES_PER_SAN // VOLUMES_PER_GROUP
-    group_suffix = f"san-{volume.san_index:03d}-group-{group_index:03d}"
+    group_suffix = f"san-{volume.san_index:03d}-group-{volume.group_index:03d}"
     # The form the Elastic SAN CSI driver parses.
     volume_handle = (
         f"{cluster.node_resource_group}#{volume.san_name}"

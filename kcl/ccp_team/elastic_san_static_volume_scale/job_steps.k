@@ -31,9 +31,6 @@ echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
 """
 }
 
-# Every job that touches the cluster starts with these. The last step sets the
-# high-water marks VOLUME_TOTAL and ATTACHED_TOTAL: volume indexes below them
-# are already bound and attached.
 prepareCluster = [
     resolveCluster
     steps.Task {
@@ -45,9 +42,6 @@ prepareCluster = [
         "$(CLUSTER_NAME)",
         "$(CLUSTER_RESOURCE_GROUP)",
         "$(CLUSTER_SUBSCRIPTION)")
-    # The kubeconfig of a cluster with Microsoft Entra ID asks for an interactive
-    # login. This makes kubectl log in as the Azure CLI of the task it runs in,
-    # which is why every kubectl step is an AzCli step.
     azure.AzCli(
         const.DEFAULT_SERVICE_CONNECTION,
         "Convert kubeconfig for Azure CLI login",
