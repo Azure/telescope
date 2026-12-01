@@ -449,11 +449,9 @@ class TestNodeIntegration(unittest.TestCase):
             mock_deployment.spec.template.spec.containers[0].args,
         )
 
-    def test_bootstrap_overrides_only_requested_heartbeat_fields(self):
+    def test_bootstrap_overrides_heartbeat_bounds_together(self):
         for duration, jitter, expected_delay in [
             (300, 305, {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000}),
-            (300, None, {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 610000}),
-            (None, 900, {"durationMilliseconds": 600000, "jitterDurationMilliseconds": 900000}),
             (600, 600, {"durationMilliseconds": 600000, "jitterDurationMilliseconds": 600000}),
         ]:
             with self.subTest(duration=duration, jitter=jitter):
@@ -482,26 +480,26 @@ class TestNodeIntegration(unittest.TestCase):
                     expected_stages,
                 )
 
-    def test_bootstrap_rejects_inverted_heartbeat_bounds(self):
-        for duration, jitter in [(305, 300), (700, None), (None, 300)]:
-            with self.subTest(duration=duration, jitter=jitter):
-                self.mock_k8s_client.reset_mock()
-                node = Node(
+    def test_rejects_invalid_heartbeat_configuration_before_bootstrap(self):
+        for duration, jitter, message in [
+            (300, None, "must be provided together"),
+            (None, 305, "must be provided together"),
+            (0, 305, "greater than zero"),
+            (-1, 305, "greater than zero"),
+            (300, 0, "greater than zero"),
+            (300, -1, "greater than zero"),
+            (305, 300, "jitter upper bound"),
+        ]:
+            with self.subTest(duration=duration, jitter=jitter), patch(
+                "kwok.kwok.requests.get",
+            ) as get, self.assertRaisesRegex(ValueError, message):
+                Node(
                     node_heartbeat_duration_seconds=duration,
                     node_heartbeat_jitter_duration_seconds=jitter,
                     k8s_client=self.mock_k8s_client,
                 )
-                with patch("kwok.kwok.requests.get", side_effect=[
-                    make_manifest_response("kwok.yaml"),
-                    make_manifest_response("stage-fast.yaml"),
-                ]), self.assertRaisesRegex(ValueError, "jitter upper bound"):
-                    node._bootstrap_kwok("v0.7.0", enable_metrics=False)
-                self.assertEqual(
-                    collect_applied_manifests(
-                        self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage",
-                    ),
-                    [],
-                )
+            get.assert_not_called()
+        self.assertEqual(self.mock_k8s_client.mock_calls, [])
 
     def test_tear_down_nodes(self):
         """
@@ -1039,6 +1037,20 @@ class TestNodeCreation(unittest.TestCase):
             {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000},
         )
         self.k8s_client.create_node.assert_called_once()
+
+    def test_cli_requires_both_heartbeat_arguments(self):
+        for option in (
+            "--node-heartbeat-duration-seconds",
+            "--node-heartbeat-jitter-duration-seconds",
+        ):
+            with self.subTest(option=option), patch(
+                "sys.argv", ["kwok", "--action", "create", option, "300"],
+            ), patch("kwok.kwok.requests.get") as get, self.assertRaisesRegex(
+                ValueError, "must be provided together",
+            ):
+                main()
+            get.assert_not_called()
+        self.k8s_client.create_node.assert_not_called()
 
     def test_cli_rejects_invalid_creation_options(self):
         for option, value, error in [
