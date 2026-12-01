@@ -28,10 +28,14 @@ WRITE_WINDOWS = ((3_000, 3_610.0), (10, 1.0))
 # List calls have their own bucket (List_ObservationWindow_00:05:00), measured
 # at about 100 per 5 minutes.
 LIST_WINDOWS = ((90, 300.0),)
-# A throttled GET is told to retry after up to a full 5-minute List window, so
-# reads retry long enough to outlast one. Writes give up sooner; the volume
-# reconcile loop picks up whatever they left behind.
+# Attempts per request, the first one included. Neither count is tuned.
+# A read that runs out of attempts fails the whole run, so it gets 24: when ARM
+# names no Retry-After, that is 10 minutes of backoff, two of the 5-minute List
+# windows.
 READ_ATTEMPTS = 24
+# A volume write that runs out is only logged, and the next reconcile round
+# sends it again. Every attempt also takes a slot of the write limiter, so a
+# write gets 8: 2 minutes of backoff.
 WRITE_ATTEMPTS = 8
 RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
 
@@ -132,7 +136,7 @@ class ArmClient:
                 self.token_expires_on = float(payload["expires_on"])
             return self.token
 
-    async def send(
+    async def _send_request_once(
         self, method: str, url: str, payload: dict[str, Any] | None
     ) -> tuple[int, dict[str, str], str]:
         """One HTTP round trip: (status, lower-cased headers, body text)."""
@@ -165,7 +169,7 @@ class ArmClient:
         for attempt in range(1, attempts + 1):
             if method != "GET":
                 await self.write_limiter.acquire()
-            status, headers, text = await self.send(method, url, payload)
+            status, headers, text = await self._send_request_once(method, url, payload)
             if 200 <= status < 300:
                 return json.loads(text) if text else {}
             if status not in RETRYABLE_STATUSES or attempt == attempts:

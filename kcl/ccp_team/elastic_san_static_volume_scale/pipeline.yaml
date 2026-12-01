@@ -49,14 +49,16 @@ stages:
         # but a whole AKS resource ID is rejected. Azure prints some segments in lower
         # case (resourcegroups), hence nocasematch.
         shopt -s nocasematch
-        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+        if [[ ! "$cluster_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.ContainerService/managedClusters/[^/]+$ ]]; then
             echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
             exit 1
         fi
+        # Splits the ID at each "/"; the segments read into _ are the fixed words.
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ cluster_name <<< "$cluster_id"
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
       displayName: Resolve AKS cluster
     - task: AzureCLI@2
       inputs:
@@ -114,6 +116,8 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
+          # --enable-azure-container-storage needs this extension, and so does
+          # az k8s-extension in the last step of this job.
           az extension add \
               --upgrade \
               --name k8s-extension
@@ -124,8 +128,9 @@ stages:
               --service-endpoints Microsoft.Storage
 
           # The subscription requires clusters to authenticate with Microsoft Entra ID.
-          # 10 nodes of 250 Pods hold 2,500 attached Pods and use little of the
-          # subscription's quota. Change the count in a pull request if a run needs more.
+          # The system pool has two nodes to use little of the subscription's quota. Its
+          # taint keeps the attach Pods on the workload pool; the Azure Container Storage
+          # Pods tolerate it.
           az aks create \
               --name "$(CLUSTER_NAME)" \
               --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
@@ -138,11 +143,60 @@ stages:
               --network-plugin azure \
               --network-plugin-mode overlay \
               --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)" \
-              --node-count 10 \
+              --node-count 2 \
               --node-vm-size Standard_D8ds_v6 \
-              --max-pods 250 \
+              --nodepool-taints CriticalAddonsOnly=true:NoSchedule \
               --enable-azure-container-storage elasticSan
       displayName: Create AKS cluster
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          create_node_pool() {
+            local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
+            deadline=$(($(date +%s) + 600))
+            while :; do
+              attempt=$((attempt + 1))
+              if output=$(az aks nodepool add "$@" 2>&1); then
+                rc=0
+              else
+                rc=$?
+              fi
+              echo "$output"
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if echo "$output" | grep -qiE "OperationNotAllowed"; then
+                now=$(date +%s)
+                if [ "$now" -ge "$deadline" ]; then
+                  echo "Retriable error persisted past 600s retry window ($attempt attempts); giving up."
+                  return "$rc"
+                fi
+                remaining_retry_seconds=$((deadline - now))
+                echo "Attempt $attempt matched retriable pattern; retrying in $sleep_between seconds ($remaining_retry_seconds seconds remain in retry window)."
+                sleep "$sleep_between"
+              else
+                echo "Non-retriable error (rc=$rc); giving up after attempt $attempt."
+                return "$rc"
+              fi
+            done
+          }
+
+
+          create_node_pool \
+            --cluster-name "$(CLUSTER_NAME)" \
+            --resource-group "$(CLUSTER_RESOURCE_GROUP)" \
+            --subscription "$(CLUSTER_SUBSCRIPTION)" \
+            --name "workload" \
+            --node-count 10 \
+            --node-vm-size "Standard_D8ds_v6" \
+            --mode User \
+            --max-pods 250 \
+            --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)"
+      displayName: Create node pool workload
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -172,10 +226,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-          az extension add \
-              --upgrade \
-              --name k8s-extension
-
           # With their default memory limits the CSI sidecars are OOM-killed once the
           # cluster has tens of thousands of volumes, and Pods stop attaching. The new
           # limits are untuned.
@@ -211,14 +261,16 @@ stages:
         # but a whole AKS resource ID is rejected. Azure prints some segments in lower
         # case (resourcegroups), hence nocasematch.
         shopt -s nocasematch
-        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+        if [[ ! "$cluster_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.ContainerService/managedClusters/[^/]+$ ]]; then
             echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
             exit 1
         fi
+        # Splits the ID at each "/"; the segments read into _ are the fixed words.
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ cluster_name <<< "$cluster_id"
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
       displayName: Resolve AKS cluster
     - task: KubeloginInstaller@0
       displayName: Install kubelogin
@@ -256,15 +308,16 @@ stages:
               --ignore-not-found \
               --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
           # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-          if [[ ! "${scale_state:-0 0}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+          if [[ ! "${scale_state:-0 0}" =~ ^[0-9]+\ [0-9]+$ ]]; then
               echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
               exit 1
           fi
+          read -r volume_total attached_total <<< "${scale_state:-0 0}"
 
           # xtrace would print each logging command a second time.
           set +x
-          echo "##vso[task.setvariable variable=VOLUME_TOTAL]${BASH_REMATCH[1]}"
-          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${BASH_REMATCH[2]}"
+          echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
       displayName: Read scale state
     - bash: |
         python3 -m pip install \
@@ -398,14 +451,16 @@ stages:
         # but a whole AKS resource ID is rejected. Azure prints some segments in lower
         # case (resourcegroups), hence nocasematch.
         shopt -s nocasematch
-        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+        if [[ ! "$cluster_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.ContainerService/managedClusters/[^/]+$ ]]; then
             echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
             exit 1
         fi
+        # Splits the ID at each "/"; the segments read into _ are the fixed words.
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ cluster_name <<< "$cluster_id"
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
       displayName: Resolve AKS cluster
     - task: KubeloginInstaller@0
       displayName: Install kubelogin
@@ -443,15 +498,16 @@ stages:
               --ignore-not-found \
               --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
           # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-          if [[ ! "${scale_state:-0 0}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+          if [[ ! "${scale_state:-0 0}" =~ ^[0-9]+\ [0-9]+$ ]]; then
               echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
               exit 1
           fi
+          read -r volume_total attached_total <<< "${scale_state:-0 0}"
 
           # xtrace would print each logging command a second time.
           set +x
-          echo "##vso[task.setvariable variable=VOLUME_TOTAL]${BASH_REMATCH[1]}"
-          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]${BASH_REMATCH[2]}"
+          echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
+          echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
       displayName: Read scale state
     - bash: |
         set -exo pipefail
@@ -562,14 +618,16 @@ stages:
         # but a whole AKS resource ID is rejected. Azure prints some segments in lower
         # case (resourcegroups), hence nocasematch.
         shopt -s nocasematch
-        if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.ContainerService/managedClusters/([^/]+)$ ]]; then
+        if [[ ! "$cluster_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.ContainerService/managedClusters/[^/]+$ ]]; then
             echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
             exit 1
         fi
+        # Splits the ID at each "/"; the segments read into _ are the fixed words.
+        IFS=/ read -r _ _ subscription _ resource_group _ _ _ cluster_name <<< "$cluster_id"
         echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]${BASH_REMATCH[1]}"
-        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]${BASH_REMATCH[2]}"
-        echo "##vso[task.setvariable variable=CLUSTER_NAME]${BASH_REMATCH[3]}"
+        echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+        echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+        echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
       displayName: Resolve AKS cluster
     - task: AzureCLI@2
       inputs:

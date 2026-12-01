@@ -51,11 +51,12 @@ class FakeClock:
 class FakeArmClient(arm_client.ArmClient):
     """ArmClient whose HTTP round trip is served from a dict of resources.
 
-    Only `send` and the HTTP session are replaced, so rate limiting, retries
-    and paging run for real; the limiters keep the production windows but wait
-    on a FakeClock. A PUT stores the resource as Succeeded unless its ID is in
-    `fail_once` (that one PUT stores it as Failed) or `fail_always`. Statuses
-    queued in `statuses` are returned first, one per call, with no body.
+    Only `_send_request_once` and the HTTP session are replaced, so rate
+    limiting, retries and paging run for real; the limiters keep the production
+    windows but wait on a FakeClock. A PUT stores the resource as Succeeded
+    unless its ID is in `fail_once` (that one PUT stores it as Failed) or
+    `fail_always`. Statuses queued in `statuses` are returned first, one per
+    call, with no body.
     """
 
     def __init__(self):
@@ -80,7 +81,7 @@ class FakeArmClient(arm_client.ArmClient):
     async def __aexit__(self, *_):
         pass
 
-    async def send(self, method, url, payload):
+    async def _send_request_once(self, method, url, payload):
         resource_id = url.removeprefix(arm_client.ARM_ENDPOINT).split("?")[0]
         self.calls.append((method, resource_id))
         if self.statuses:

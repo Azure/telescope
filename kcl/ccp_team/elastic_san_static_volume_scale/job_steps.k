@@ -18,14 +18,16 @@ echo "AKS cluster: $cluster_id"
 # but a whole AKS resource ID is rejected. Azure prints some segments in lower
 # case (resourcegroups), hence nocasematch.
 shopt -s nocasematch
-if [[ ! "$cluster_id" =~ ^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\\.ContainerService/managedClusters/([^/]+)$ ]]; then
+if [[ ! "$cluster_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.ContainerService/managedClusters/[^/]+$ ]]; then
     echo "FAILED ELASTIC SAN SCALE CHECK: cluster_id '$cluster_id' is not /subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.ContainerService/managedClusters/<name>; set cluster_id or select create_cluster" >&2
     exit 1
 fi
+# Splits the ID at each "/"; the segments read into _ are the fixed words.
+IFS=/ read -r _ _ subscription _ resource_group _ _ _ cluster_name <<< "$cluster_id"
 echo "##vso[task.setvariable variable=CLUSTER_ID]$cluster_id"
-echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]\${BASH_REMATCH[1]}"
-echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]\${BASH_REMATCH[2]}"
-echo "##vso[task.setvariable variable=CLUSTER_NAME]\${BASH_REMATCH[3]}"
+echo "##vso[task.setvariable variable=CLUSTER_SUBSCRIPTION]$subscription"
+echo "##vso[task.setvariable variable=CLUSTER_RESOURCE_GROUP]$resource_group"
+echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
 """
 }
 
@@ -59,15 +61,16 @@ scale_state=$(kubectl get configmap telescope-esan-static-scale \\
     --ignore-not-found \\
     --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
 # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-if [[ ! "\${scale_state:-0 0}" =~ ^([0-9]+)\\ ([0-9]+)$ ]]; then
+if [[ ! "\${scale_state:-0 0}" =~ ^[0-9]+\\ [0-9]+$ ]]; then
     echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
     exit 1
 fi
+read -r volume_total attached_total <<< "\${scale_state:-0 0}"
 
 # xtrace would print each logging command a second time.
 set +x
-echo "##vso[task.setvariable variable=VOLUME_TOTAL]\${BASH_REMATCH[1]}"
-echo "##vso[task.setvariable variable=ATTACHED_TOTAL]\${BASH_REMATCH[2]}"
+echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
+echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
 """)
 ]
 

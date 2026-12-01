@@ -41,7 +41,7 @@ AVAILABILITY_ZONE = "2"
 # extended capacity, so only 3 TiB of it is bought as headroom for concurrent
 # attach and mount. Extended capacity covers the rest of the volumes' size.
 BASE_SIZE_TIB = 3
-# A round deletes Failed volumes, creates Missing ones and waits for the
+# A round deletes Failed volumes, creates the ones not found and waits for the
 # result. The first round is the initial creation, the rest are repairs: ARM
 # accepts a volume and then reports it Failed often enough to need them. In a
 # run of 100 volumes, 12 were Failed after the first round and the second
@@ -61,6 +61,15 @@ VOLUME_GROUPS_PER_SAN = 200
 VOLUMES_PER_GROUP = 100
 VOLUMES_PER_SAN = VOLUME_GROUPS_PER_SAN * VOLUMES_PER_GROUP
 VOLUME_SIZE_GIB = 1
+
+# What Volume.state holds. The first three are this file's own; the last two
+# are the ARM provisioningState values that reconcile acts on. Any other
+# provisioningState (Creating, Deleting, ...) is stored as ARM spells it.
+UNKNOWN = "Unknown"  # not listed yet
+NOT_FOUND = "NotFound"  # absent from the last List of its volume group
+SUBMITTED = "Submitted"  # PUT or DELETE accepted, not listed again yet
+SUCCEEDED = "Succeeded"
+FAILED = "Failed"
 
 
 @dataclass
@@ -113,9 +122,7 @@ class Volume:
     group_name: str
     group_id: str
     name: str
-    # "Unknown" until first listed; then "Missing", "Submitted" (written, not
-    # yet listed again), or the ARM provisioningState last seen.
-    state: str = "Unknown"
+    state: str = UNKNOWN
     storage_target: dict[str, Any] | None = None
 
     @property
@@ -231,7 +238,7 @@ async def write(
         except (ArmError, aiohttp.ClientError, asyncio.TimeoutError) as error:
             print(f"[write-error] {method} {volume.id}: {error}", flush=True)
             return
-        volume.state = "Submitted"
+        volume.state = SUBMITTED
         done += 1
         # Progress every 500 writes: about six lines per hour-long window.
         if done % 500 == 0 or done == len(volumes):
@@ -263,7 +270,7 @@ async def settle(
             for volume in group_volumes:
                 properties = listed.get(volume.name)
                 if properties is None:
-                    volume.state = "Missing"
+                    volume.state = NOT_FOUND
                 else:
                     volume.state = properties["provisioningState"]
                     volume.storage_target = properties.get("storageTarget")
@@ -282,34 +289,34 @@ async def reconcile(
     client: ArmClient, volumes: list[Volume], volume_body: dict[str, Any]
 ) -> None:
     """Drive every volume to Succeeded, recreating the ones ARM failed."""
-    await settle(client, volumes, ("Succeeded", "Failed", "Missing"))
+    await settle(client, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
     for round_number in range(1, WRITE_ROUNDS + 1):
-        unfinished = [volume for volume in volumes if volume.state != "Succeeded"]
+        unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
         if not unfinished:
             return
         states = Counter(volume.state for volume in unfinished)
         print(f"[reconcile] round={round_number} unfinished={dict(states)}", flush=True)
 
-        failed = [volume for volume in unfinished if volume.state == "Failed"]
+        failed = [volume for volume in unfinished if volume.state == FAILED]
         await write(client, "DELETE", failed)
         await settle(
             client,
-            [volume for volume in failed if volume.state == "Submitted"],
-            ("Missing",),
+            [volume for volume in failed if volume.state == SUBMITTED],
+            (NOT_FOUND,),
         )
         await write(
             client,
             "PUT",
-            [volume for volume in unfinished if volume.state == "Missing"],
+            [volume for volume in unfinished if volume.state == NOT_FOUND],
             volume_body,
         )
         await settle(
             client,
-            [volume for volume in unfinished if volume.state != "Missing"],
-            ("Succeeded", "Failed"),
+            [volume for volume in unfinished if volume.state != NOT_FOUND],
+            (SUCCEEDED, FAILED),
         )
 
-    unfinished = [volume for volume in volumes if volume.state != "Succeeded"]
+    unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
     if unfinished:
         for volume in unfinished:
             print(f"[unfinished] {volume.id} state={volume.state}", flush=True)

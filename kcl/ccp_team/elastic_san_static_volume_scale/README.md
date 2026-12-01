@@ -74,9 +74,11 @@ the later stages use it instead of `cluster_id`:
   service endpoint;
 - Microsoft Entra ID authentication with Azure RBAC and no local accounts, which the
   subscription requires;
-- 10 `Standard_D8ds_v6` nodes of 250 Pods each, enough for 2,500 attached Pods. The count is
-  fixed to use little of the subscription's quota; change it in a pull request if a run needs
-  more;
+- a system node pool of 2 `Standard_D8ds_v6` nodes with the taint
+  `CriticalAddonsOnly=true:NoSchedule`, so the attach Pods never run on it;
+- the user node pool `workload` for the attach Pods: 10 `Standard_D8ds_v6` nodes of 250 Pods
+  each, enough for 2,500 attached Pods. The count is fixed to use little of the subscription's
+  quota; change it in a pull request if a run needs more;
 - Azure Container Storage with Elastic SAN, with the memory limits of the CSI sidecars raised.
 
 The **Resolve AKS cluster** step of every job logs the cluster's resource ID. To keep working on
@@ -158,7 +160,7 @@ the new index range:
 2. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
    1. creates the SANs and volume groups of the range that do not exist yet;
    2. lists the volumes of those volume groups to see what already exists;
-   3. for up to five rounds, deletes Failed volumes, creates Missing ones, and waits for them to
+   3. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them to
       settle;
    4. writes one line per volume (names and iSCSI target) to a file for the next step.
 3. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at

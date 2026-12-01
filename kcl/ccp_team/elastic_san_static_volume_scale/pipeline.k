@@ -90,6 +90,8 @@ output = ap.Pipeline {
                             const.DEFAULT_SERVICE_CONNECTION,
                             "Create AKS cluster",
                             """
+# --enable-azure-container-storage needs this extension, and so does
+# az k8s-extension in the last step of this job.
 az extension add \\
     --upgrade \\
     --name k8s-extension
@@ -100,8 +102,9 @@ az network vnet subnet update \\
     --service-endpoints Microsoft.Storage
 
 # The subscription requires clusters to authenticate with Microsoft Entra ID.
-# 10 nodes of 250 Pods hold 2,500 attached Pods and use little of the
-# subscription's quota. Change the count in a pull request if a run needs more.
+# The system pool has two nodes to use little of the subscription's quota. Its
+# taint keeps the attach Pods on the workload pool; the Azure Container Storage
+# Pods tolerate it.
 az aks create \\
     --name "$(CLUSTER_NAME)" \\
     --resource-group "$(CLUSTER_RESOURCE_GROUP)" \\
@@ -114,11 +117,27 @@ az aks create \\
     --network-plugin azure \\
     --network-plugin-mode overlay \\
     --vnet-subnet-id "$(createSubnet_nodes.NODES_SUBNET_ID)" \\
-    --node-count 10 \\
+    --node-count 2 \\
     --node-vm-size Standard_D8ds_v6 \\
-    --max-pods 250 \\
+    --nodepool-taints CriticalAddonsOnly=true:NoSchedule \\
     --enable-azure-container-storage elasticSan
 """)
+                        # The attach Pods run on this pool. 10 nodes of 250 Pods
+                        # hold 2,500 attached Pods and use little of the
+                        # subscription's quota. Change the count in a pull
+                        # request if a run needs more.
+                        azure.CreateNodePool(
+                            const.DEFAULT_SERVICE_CONNECTION,
+                            "$(CLUSTER_NAME)",
+                            "$(CLUSTER_RESOURCE_GROUP)",
+                            "$(CLUSTER_SUBSCRIPTION)",
+                            azure.NodePool {
+                                name = "workload"
+                                sku = "Standard_D8ds_v6"
+                                count = 10
+                                maxPods = 250
+                                vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
+                            })
                         azure.AzCli(
                             const.DEFAULT_SERVICE_CONNECTION,
                             "Let the CSI driver use the Elastic SANs",
@@ -142,10 +161,6 @@ az role assignment create \\
                             const.DEFAULT_SERVICE_CONNECTION,
                             "Raise CSI sidecar memory limits",
                             """
-az extension add \\
-    --upgrade \\
-    --name k8s-extension
-
 # With their default memory limits the CSI sidecars are OOM-killed once the
 # cluster has tens of thousands of volumes, and Pods stop attaching. The new
 # limits are untuned.
