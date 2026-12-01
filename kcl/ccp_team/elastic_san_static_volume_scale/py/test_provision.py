@@ -33,42 +33,29 @@ SAN_ID = (
 )
 
 
-class FakeClock:
-    """Clock whose `sleep` advances time at once and records the request."""
+class CountingLimiter:
+    """Stands in for pyrate_limiter.Limiter: admits at once, counts the slots."""
 
     def __init__(self):
-        self.now = 0.0
-        self.sleeps = []
+        self.slots = 0
 
-    def __call__(self):
-        return self.now
-
-    async def sleep(self, seconds):
-        self.sleeps.append(seconds)
-        self.now += seconds
+    async def try_acquire_async(self):
+        self.slots += 1
 
 
 class FakeArmClient(arm_client.ArmClient):
     """ArmClient whose HTTP round trip is served from a dict of resources.
 
-    Only `_send_request_once` and the HTTP session are replaced, so rate
-    limiting, retries and paging run for real; the limiters keep the production
-    windows but wait on a FakeClock. A PUT stores the resource as Succeeded
-    unless its ID is in `fail_once` (that one PUT stores it as Failed) or
-    `fail_always`. Statuses queued in `statuses` are returned first, one per
-    call, with no body.
+    Only `_send_request_once`, the HTTP session and the two limiters are
+    replaced, so retries and paging run for real, and each limiter counts the
+    slots taken from it. A PUT stores the resource as Succeeded unless its ID
+    is in `fail_once` (that one PUT stores it as Failed) or `fail_always`.
+    Statuses queued in `statuses` are returned first, one per call, with no
+    body.
     """
 
     def __init__(self):
-        self.clock = FakeClock()
-        super().__init__(
-            arm_client.RateLimiter(
-                arm_client.WRITE_WINDOWS, self.clock, self.clock.sleep
-            ),
-            arm_client.RateLimiter(
-                arm_client.LIST_WINDOWS, self.clock, self.clock.sleep
-            ),
-        )
+        super().__init__(CountingLimiter(), CountingLimiter())
         self.resources = {}
         self.fail_once = set()
         self.fail_always = set()
@@ -129,33 +116,6 @@ class FakeArmClient(arm_client.ArmClient):
         )
 
 
-def acquire(limiter, times):
-    async def run():
-        for _ in range(times):
-            await limiter.acquire()
-
-    asyncio.run(run())
-
-
-class RateLimiterTest(unittest.TestCase):
-    def test_calls_within_the_limit_do_not_wait(self):
-        clock = FakeClock()
-        acquire(arm_client.RateLimiter(((20, 1.1),), clock, clock.sleep), 20)
-        self.assertEqual(clock.sleeps, [])
-
-    def test_call_over_the_limit_waits_for_the_window_to_pass(self):
-        clock = FakeClock()
-        acquire(arm_client.RateLimiter(((20, 1.1),), clock, clock.sleep), 21)
-        self.assertEqual(clock.sleeps, [1.1])
-
-    def test_slowest_window_decides_the_wait(self):
-        clock = FakeClock()
-        acquire(arm_client.RateLimiter(((2, 100.0), (1, 1.0)), clock, clock.sleep), 3)
-        # Second call waits out the 1-per-second window, the third then has to
-        # wait for the first call to leave the 2-per-100-seconds window.
-        self.assertEqual(clock.sleeps, [1.0, 99.0])
-
-
 class RequestTest(unittest.TestCase):
     def setUp(self):
         self.client = FakeArmClient()
@@ -175,7 +135,7 @@ class RequestTest(unittest.TestCase):
         )
         self.assertEqual(result["properties"]["provisioningState"], "Succeeded")
         self.assertEqual(self.slept, [7.0])
-        self.assertEqual(len(self.client.write_limiter.admitted[0]), 2)
+        self.assertEqual(self.client.write_limiter.slots, 2)
 
     def test_retry_after_milliseconds_header(self):
         self.client.statuses = [(503, {"x-ms-retry-after-ms": "250"})]
@@ -199,19 +159,19 @@ class RequestTest(unittest.TestCase):
     def test_reads_do_not_use_the_write_limiter(self):
         self.client.resources["/sans/a"] = {"name": "a"}
         asyncio.run(self.client.request("GET", "/sans/a"))
-        self.assertEqual(len(self.client.write_limiter.admitted[0]), 0)
+        self.assertEqual(self.client.write_limiter.slots, 0)
 
     def test_list_takes_one_list_slot_per_page(self):
         self.client.resources["/sans/a/volumes/v0"] = {"name": "v0"}
         items = asyncio.run(self.client.list_all("/sans/a/volumes"))
         self.assertEqual(items, [{"name": "v0"}])
-        self.assertEqual(len(self.client.list_limiter.admitted[0]), 1)
+        self.assertEqual(self.client.list_limiter.slots, 1)
 
     def test_throttled_list_is_rate_limited_again(self):
         self.client.statuses = [(429, {"retry-after": "7"})]
         asyncio.run(self.client.list_all("/sans/a/volumes"))
         self.assertEqual(self.slept, [7.0])
-        self.assertEqual(len(self.client.list_limiter.admitted[0]), 2)
+        self.assertEqual(self.client.list_limiter.slots, 2)
 
 
 class ProvisionTest(unittest.TestCase):

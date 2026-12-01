@@ -1,14 +1,14 @@
 # Elastic SAN static volume scale
 
 Grows the number of Azure Elastic SAN volumes on one AKS cluster to a target total, staying
-under the Azure Resource Manager (ARM) throttles, in two independently runnable stages:
+under the Azure Resource Manager (ARM) throttles, in two independently runnable jobs:
 
 1. **Provision volumes** creates the Elastic SAN volumes for the new index range, recreates any
    that fail, creates one static PV/PVC pair per volume, and waits for every new PVC to be Bound.
 2. **Attach Pods** creates one Deployment per PVC and waits for every new Pod to be Ready.
 
-Azure DevOps reports the duration of each stage. The cluster is an existing one (`cluster_id`)
-or one that the optional **Create AKS cluster** stage creates first (`create_cluster`).
+Azure DevOps reports the duration of each job. The cluster is an existing one (`cluster_id`)
+or one that the optional **Create AKS cluster** job creates first (`create_cluster`).
 
 ## Static provisioning
 
@@ -31,19 +31,19 @@ SAN volume in place.
 
 | File | Purpose |
 |---|---|
-| [pipeline.k](./pipeline.k) | Pipeline definition: parameters, stages, and the Bash script of every `az` and `kubectl` step |
+| [pipeline.k](./pipeline.k) | Pipeline definition: parameters, jobs, and the Bash script of every `az` and `kubectl` step |
 | [job_steps.k](./job_steps.k) | Shared by the jobs: resolve the cluster, read the scale state, record the scale state, apply manifest files |
 | [manifests/](./manifests) | `envsubst` templates for the PV/PVC pair and the Deployment of one volume |
 | [py/provision.py](./py/provision.py) | Decides which SANs, volume groups and volumes to create, and repairs the volumes that fail |
 | [py/arm_client.py](./py/arm_client.py) | ARM client: rate limiters and retries |
 | [py/test_provision.py](./py/test_provision.py) | Tests for both Python files against an in-memory ARM |
-| [py/requirements.txt](./py/requirements.txt) | Python dependency of the two files |
+| [py/requirements.txt](./py/requirements.txt) | Python dependencies of the two files |
 
 Only the volume creation is Python: it sends tens of thousands of concurrent ARM calls that
 have to be retried and kept under two throttles. Everything else is Bash.
 
 [pipeline.yaml](./pipeline.yaml) is generated from the two `.k` files. Run both commands from the
-repository root; the tests need `aiohttp`:
+repository root; the tests need the packages in [py/requirements.txt](./py/requirements.txt):
 
 ```bash
 kcl run kcl/ccp_team/elastic_san_static_volume_scale -S output -o kcl/ccp_team/elastic_san_static_volume_scale/pipeline.yaml
@@ -65,8 +65,8 @@ python3 -m unittest discover --start-directory kcl/ccp_team/elastic_san_static_v
 
 ## Create AKS cluster
 
-With `create_cluster` set, the first stage creates a cluster that meets these requirements, and
-the later stages use it instead of `cluster_id`:
+With `create_cluster` set, the first job creates a cluster that meets these requirements, and
+the later jobs use it instead of `cluster_id`:
 
 - resource group and cluster `esan-static-<build ID>` in `southeastasia`, in the default
   Telescope subscription, the only one whose storage write rate limit has been raised;
@@ -95,7 +95,7 @@ Provision volumes: [volumeTotal, volume_target_total)
 Attach Pods:       [attachedTotal, attach_target_total)
 ```
 
-A total advances only after its stage fully succeeds: `volumeTotal` after every new PVC is Bound,
+A total advances only after its job fully succeeds: `volumeTotal` after every new PVC is Bound,
 `attachedTotal` after every new Pod is Ready. A failed run can be retried with the same target;
 volumes that already exist and are Succeeded are kept, and Kubernetes objects are re-applied with
 server-side apply.
@@ -105,7 +105,7 @@ server-side apply.
 The geometry is fixed at 200 volume groups of 100 volumes, so each SAN holds 20,000 volumes. The
 global index alone determines the SAN, volume group and volume names (`plan_volumes` in
 [provision.py](./py/provision.py)) and the namespace, PV and PVC names (`volumes_file_line`
-there). The Attach Pods stage derives the same Kubernetes names from the index in
+there). The Attach Pods job derives the same Kubernetes names from the index in
 [pipeline.k](./pipeline.k), so the geometry must not change while clusters provisioned with it
 still exist.
 
@@ -115,12 +115,14 @@ is used as it is; its settings are not compared with what the pipeline would cre
 
 ## ARM rate limits
 
-Every ARM write and List call goes through a limiter in [arm_client.py](./py/arm_client.py):
+Every ARM write and List call waits for a slot of a
+[pyrate-limiter](https://github.com/vutran1710/PyrateLimiter) `Limiter` in
+[arm_client.py](./py/arm_client.py):
 
-| Limiter | Pacing | Azure limit it stays under |
+| Rates | Pacing | Azure limit it stays under |
 |---|---|---|
-| `WRITE_WINDOWS` | 3,000 per 3,610 s, and 10 per second | about 3,600 writes per hour per subscription |
-| `LIST_WINDOWS` | 90 per 300 s | about 100 List calls per 5 minutes |
+| `WRITE_RATES` | 3,000 per 3,610 s, and 10 per second | about 3,600 writes per hour per subscription |
+| `LIST_RATES` | 90 per 300 s | about 100 List calls per 5 minutes |
 
 Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write or a List
 takes a new limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14 hours.
@@ -131,20 +133,16 @@ takes a new limiter slot. At 3,000 writes per hour, 40,000 volumes take about 14
 |---|---|
 | `create_cluster` | Create the AKS cluster first and use it; `cluster_id` is ignored |
 | `cluster_id` | ARM resource ID of the existing AKS cluster; required unless `create_cluster` is set |
-| `run_provision_volume` | Run the Provision volumes stage |
-| `volume_target_total` | Desired total of Bound volumes; 100 by default |
-| `run_attach_pod` | Run the Attach Pods stage |
-| `attach_target_total` | Desired total of attached Pods; 100 by default, cannot exceed `volumeTotal` |
-| `run_cleanup_resource_group` | Delete the AKS resource group after the selected stages finish |
+| `volume_target_total` | Desired total of Bound volumes; 0, the default, skips the Provision volumes job |
+| `attach_target_total` | Desired total of attached Pods, at most `volumeTotal`; 0, the default, skips the Attach Pods job |
+| `run_cleanup_resource_group` | Delete the AKS resource group after the other jobs finish |
 
 Example: provision and bind 40,000 volumes, then attach 10,000 Pods. A later run can raise
-`attach_target_total` without rerunning Provision volumes.
+`attach_target_total` and leave `volume_target_total` at 0.
 
 ```text
 cluster_id: /subscriptions/.../resourceGroups/.../providers/Microsoft.ContainerService/managedClusters/...
-run_provision_volume: true
 volume_target_total: 40000
-run_attach_pod: true
 attach_target_total: 10000
 run_cleanup_resource_group: false
 ```
@@ -195,7 +193,7 @@ that is not an AKS resource ID, a ConfigMap without both totals, and an attach t
 
 ## Resource-group cleanup
 
-`run_cleanup_resource_group` defaults to `false`. When set, the cleanup stage runs even if an
-earlier stage failed and deletes the cluster's resource group, which removes the AKS cluster,
+`run_cleanup_resource_group` defaults to `false`. When set, the cleanup job runs even if an
+earlier job failed and deletes the cluster's resource group, which removes the AKS cluster,
 its node resource group with the Elastic SANs, and the virtual network of a cluster created by
 `create_cluster`. Use it only for disposable benchmark clusters.

@@ -10,10 +10,10 @@ import asyncio
 import json
 import subprocess
 import time
-from collections import deque
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import aiohttp
+from pyrate_limiter import Duration, Limiter, Rate
 
 
 ARM_ENDPOINT = "https://management.azure.com"
@@ -24,10 +24,10 @@ API_VERSION = "2023-01-01"
 # hour plus a short burst window. Stay under both: 3,000 per hour (the extra
 # 10 s keeps the oldest write safely outside the service's own hour) and 10 per
 # second.
-WRITE_WINDOWS = ((3_000, 3_610.0), (10, 1.0))
+WRITE_RATES = [Rate(10, Duration.SECOND), Rate(3_000, 3_610 * Duration.SECOND)]
 # List calls have their own bucket (List_ObservationWindow_00:05:00), measured
 # at about 100 per 5 minutes.
-LIST_WINDOWS = ((90, 300.0),)
+LIST_RATES = [Rate(90, 300 * Duration.SECOND)]
 # Attempts per request, the first one included. Neither count is tuned.
 # A read that runs out of attempts fails the whole run, so it gets 24: when ARM
 # names no Retry-After, that is 10 minutes of backoff, two of the 5-minute List
@@ -46,53 +46,14 @@ class ArmError(RuntimeError):
         self.status = status
 
 
-class RateLimiter:
-    """Admits one call at a time once every sliding window has room for it.
-
-    Each window is (limit, seconds): at most `limit` calls in any stretch of
-    `seconds`.
-    """
-
-    def __init__(
-        self,
-        windows: tuple[tuple[int, float], ...],
-        clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-    ):
-        self.windows = windows
-        # Per window, the admission times that are still inside it.
-        self.admitted: list[deque[float]] = [deque() for _ in windows]
-        self.clock = clock
-        self.sleep = sleep
-        self.lock = asyncio.Lock()
-
-    async def acquire(self) -> None:
-        async with self.lock:
-            while True:
-                now = self.clock()
-                wait = 0.0
-                for (limit, seconds), admitted in zip(self.windows, self.admitted):
-                    while admitted and now - admitted[0] >= seconds:
-                        admitted.popleft()
-                    if len(admitted) >= limit:
-                        wait = max(wait, admitted[0] + seconds - now)
-                if wait == 0:
-                    for admitted in self.admitted:
-                        admitted.append(now)
-                    return
-                if wait >= 60:
-                    print(f"[rate-limit] waiting {wait:.0f}s", flush=True)
-                await self.sleep(wait)
-
-
 class ArmClient:
     def __init__(
         self,
-        write_limiter: RateLimiter | None = None,
-        list_limiter: RateLimiter | None = None,
+        write_limiter: Limiter | None = None,
+        list_limiter: Limiter | None = None,
     ):
-        self.write_limiter = write_limiter or RateLimiter(WRITE_WINDOWS)
-        self.list_limiter = list_limiter or RateLimiter(LIST_WINDOWS)
+        self.write_limiter = write_limiter or Limiter(WRITE_RATES)
+        self.list_limiter = list_limiter or Limiter(LIST_RATES)
         self.token = ""
         self.token_expires_on = 0.0
         self.token_lock = asyncio.Lock()
@@ -111,6 +72,9 @@ class ArmClient:
     async def __aexit__(self, *_: object) -> None:
         if self.session:
             await self.session.close()
+        # Stops the thread each limiter runs to drop expired entries.
+        self.write_limiter.close()
+        self.list_limiter.close()
 
     async def access_token(self) -> str:
         async with self.token_lock:
@@ -160,8 +124,8 @@ class ArmClient:
     ) -> dict[str, Any]:
         """Call ARM, retrying throttled and transient failures.
 
-        Every attempt, retries included, takes a slot from the write limiter
-        if it is a PUT or DELETE, and from the List limiter if `is_list`, so
+        Every attempt, retries included, waits for a slot of the write limiter
+        if it is a PUT or DELETE, and of the List limiter if `is_list`, so
         callers never pace requests themselves.
         """
         url = resource_id_or_url
@@ -170,9 +134,9 @@ class ArmClient:
         attempts = READ_ATTEMPTS if method == "GET" else WRITE_ATTEMPTS
         for attempt in range(1, attempts + 1):
             if method != "GET":
-                await self.write_limiter.acquire()
+                await self.write_limiter.try_acquire_async()
             elif is_list:
-                await self.list_limiter.acquire()
+                await self.list_limiter.try_acquire_async()
             status, headers, text = await self._send_request_once(method, url, payload)
             if 200 <= status < 300:
                 return json.loads(text) if text else {}

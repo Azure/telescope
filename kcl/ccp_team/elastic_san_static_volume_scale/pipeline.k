@@ -27,18 +27,6 @@ output = ap.Pipeline {
             default = "none"
         }
         ap.Parameter {
-            name = "run_provision_volume"
-            displayName = "Provision volumes and bind PV/PVCs"
-            type = "boolean"
-            default = False
-        }
-        ap.Parameter {
-            name = "run_attach_pod"
-            displayName = "Create Deployments and attach Pods"
-            type = "boolean"
-            default = False
-        }
-        ap.Parameter {
             name = "run_cleanup_resource_group"
             displayName = "Delete the AKS resource group after the run"
             type = "boolean"
@@ -46,50 +34,46 @@ output = ap.Pipeline {
         }
         ap.Parameter {
             name = "volume_target_total"
-            displayName = "Desired total Bound Elastic SAN volumes"
+            displayName = "Desired total Bound Elastic SAN volumes (0 skips the Provision volumes job)"
             type = "number"
-            default = 100
+            default = 0
         }
         ap.Parameter {
             name = "attach_target_total"
-            displayName = "Desired total attached Deployment Pods"
+            displayName = "Desired total attached Deployment Pods (0 skips the Attach Pods job)"
             type = "number"
-            default = 100
+            default = 0
         }
     ]
-    stages = [
-        ap.Stage {
-            stage = "create_cluster"
+    jobs = [
+        job.Job {
+            job = "create_cluster"
             displayName = "Create AKS cluster"
             condition = "and(succeeded(), \${{ parameters.create_cluster }})"
-            jobs = [
-                job.Job {
-                    job = "create"
-                    displayName = "Create AKS cluster with Elastic SAN"
-                    steps = [
-                        resolveCluster
-                        azure.CreateResourceGroup(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "$(CLUSTER_RESOURCE_GROUP)",
-                            "southeastasia",
-                            "$(CLUSTER_SUBSCRIPTION)")
-                        azure.CreateVNet(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "$(CLUSTER_RESOURCE_GROUP)",
-                            "aks-vnet",
-                            "10.224.0.0/12",
-                            "$(CLUSTER_SUBSCRIPTION)")
-                        azure.CreateSubnet(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "$(CLUSTER_RESOURCE_GROUP)",
-                            "aks-vnet",
-                            "nodes",
-                            "10.224.0.0/20",
-                            "$(CLUSTER_SUBSCRIPTION)")
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Create AKS cluster",
-                            """
+            steps = [
+                resolveCluster
+                azure.CreateResourceGroup(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "$(CLUSTER_RESOURCE_GROUP)",
+                    "southeastasia",
+                    "$(CLUSTER_SUBSCRIPTION)")
+                azure.CreateVNet(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "$(CLUSTER_RESOURCE_GROUP)",
+                    "aks-vnet",
+                    "10.224.0.0/12",
+                    "$(CLUSTER_SUBSCRIPTION)")
+                azure.CreateSubnet(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "$(CLUSTER_RESOURCE_GROUP)",
+                    "aks-vnet",
+                    "nodes",
+                    "10.224.0.0/20",
+                    "$(CLUSTER_SUBSCRIPTION)")
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Create AKS cluster",
+                    """
 # --enable-azure-container-storage needs this extension, and so does
 # az k8s-extension in the last step of this job.
 az extension add \\
@@ -122,26 +106,26 @@ az aks create \\
     --nodepool-taints CriticalAddonsOnly=true:NoSchedule \\
     --enable-azure-container-storage elasticSan
 """)
-                        # The attach Pods run on this pool. 10 nodes of 250 Pods
-                        # hold 2,500 attached Pods and use little of the
-                        # subscription's quota. Change the count in a pull
-                        # request if a run needs more.
-                        azure.CreateNodePool(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "$(CLUSTER_NAME)",
-                            "$(CLUSTER_RESOURCE_GROUP)",
-                            "$(CLUSTER_SUBSCRIPTION)",
-                            azure.NodePool {
-                                name = "workload"
-                                sku = "Standard_D8ds_v6"
-                                count = 10
-                                maxPods = 250
-                                vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
-                            })
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Let the CSI driver use the Elastic SANs",
-                            """
+                # The attach Pods run on this pool. 10 nodes of 250 Pods
+                # hold 2,500 attached Pods and use little of the
+                # subscription's quota. Change the count in a pull
+                # request if a run needs more.
+                azure.CreateNodePool(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "$(CLUSTER_NAME)",
+                    "$(CLUSTER_RESOURCE_GROUP)",
+                    "$(CLUSTER_SUBSCRIPTION)",
+                    azure.NodePool {
+                        name = "workload"
+                        sku = "Standard_D8ds_v6"
+                        count = 10
+                        maxPods = 250
+                        vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
+                    })
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Let the CSI driver use the Elastic SANs",
+                    """
 # The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
 # are in the node resource group.
 kubelet_and_node_resource_group=$(az aks show \\
@@ -157,10 +141,10 @@ az role assignment create \\
     --role "Azure Container Storage Operator" \\
     --scope "/subscriptions/$(CLUSTER_SUBSCRIPTION)/resourceGroups/$node_resource_group"
 """)
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Raise CSI sidecar memory limits",
-                            """
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Raise CSI sidecar memory limits",
+                    """
 # With their default memory limits the CSI sidecars are OOM-killed once the
 # cluster has tens of thousands of volumes, and Pods stop attaching. The new
 # limits are untuned.
@@ -175,50 +159,46 @@ az k8s-extension update \\
     --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiProvisioner.limits.memory=2Gi \\
     --config csiDriverConfigs.azuresan-csi-driver.values.resources.csiResizer.limits.memory=4Gi
 """)
-                    ]
-                }
             ]
         }
-        ap.Stage {
-            stage = "provision_volume"
+        job.Job {
+            job = "provision_volume"
             displayName = "Provision volumes"
             dependsOn = ["create_cluster"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_provision_volume }})"
-            jobs = [
-                job.Job {
-                    job = "provision"
-                    displayName = "Provision volumes and bind PV/PVCs"
-                    # 48 hours instead of the default 60 minutes. Volume writes
-                    # are paced at 3,000 per hour, so 40,000 volumes alone take
-                    # about 14 hours.
-                    timeoutInMinutes = 2880
-                    steps = prepareCluster + [
-                        steps.Bash {
-                            displayName = "Install Python dependencies"
-                            bash = """
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ gt(parameters.volume_target_total, 0) }})"
+            # 48 hours instead of the default 60 minutes. Volume writes
+            # are paced at 3,000 per hour, so 40,000 volumes alone take
+            # about 14 hours.
+            timeoutInMinutes = 2880
+            steps = prepareCluster + [
+                steps.Bash {
+                    displayName = "Install Python dependencies"
+                    bash = """
+# Into the job's temporary directory, which the agent empties after the job, so
+# the Python packages of the agent itself stay as they are.
 python3 -m pip install \\
     --disable-pip-version-check \\
     --target "$(Agent.TempDirectory)/python-deps" \\
     --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
 """
-                        }
-                        common.RecordCurrentTime("PROVISION_START_TIME")
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Provision Elastic SAN volumes",
-                            """
+                }
+                common.RecordCurrentTime("PROVISION_START_TIME")
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Provision Elastic SAN volumes",
+                    """
 PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
     --volume-total "$(VOLUME_TOTAL)" \\
     --volume-target-total \${{ parameters.volume_target_total }} \\
     --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
 """)
-                        # Also the time provisioning ended.
-                        common.RecordCurrentTime("BIND_START_TIME")
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Bind PV/PVCs",
-                            """
+                # Also the time provisioning ended.
+                common.RecordCurrentTime("BIND_START_TIME")
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Bind PV/PVCs",
+                    """
 # Written by the step above; volumes_file_line in provision.py describes the
 # columns.
 volumes_file="$(Agent.TempDirectory)/volumes.tsv"
@@ -257,31 +237,25 @@ kubectl wait persistentvolumeclaims \\
     --for=jsonpath='{.status.phase}'=Bound \\
     --timeout=1h
 """)
-                        common.RecordCurrentTime("BIND_END_TIME")
-                        recordScaleState("\${{ parameters.volume_target_total }}", "$(ATTACHED_TOTAL)")
-                    ]
-                }
+                common.RecordCurrentTime("BIND_END_TIME")
+                recordScaleState("\${{ parameters.volume_target_total }}", "$(ATTACHED_TOTAL)")
             ]
         }
-        ap.Stage {
-            stage = "attach_pod"
+        job.Job {
+            job = "attach_pod"
             displayName = "Attach Pods"
             dependsOn = ["create_cluster", "provision_volume"]
-            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ parameters.run_attach_pod }})"
-            jobs = [
-                job.Job {
-                    job = "attach"
-                    displayName = "Create Deployments and wait for Pod Ready"
-                    # 48 hours instead of the default 60 minutes, like the
-                    # provision job: how long 40,000 Pods take to attach has
-                    # not been measured.
-                    timeoutInMinutes = 2880
-                    steps = prepareCluster + [
-                        common.RecordCurrentTime("ATTACH_START_TIME")
-                        azure.AzCli(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "Create Deployments and wait for Pod Ready",
-                            """
+            condition = "and(in(dependencies.create_cluster.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), in(dependencies.provision_volume.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'), \${{ gt(parameters.attach_target_total, 0) }})"
+            # 48 hours instead of the default 60 minutes, like the
+            # provision job: how long 40,000 Pods take to attach has
+            # not been measured.
+            timeoutInMinutes = 2880
+            steps = prepareCluster + [
+                common.RecordCurrentTime("ATTACH_START_TIME")
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Create Deployments and wait for Pod Ready",
+                    """
 attach_target_total=\${{ parameters.attach_target_total }}
 if (( attach_target_total < $(ATTACHED_TOTAL) || attach_target_total > $(VOLUME_TOTAL) )); then
     echo "FAILED ELASTIC SAN SCALE CHECK: attach target total $attach_target_total must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
@@ -321,36 +295,28 @@ kubectl wait deployments \\
     --for=condition=Available \\
     --timeout=2h
 """)
-                        common.RecordCurrentTime("ATTACH_END_TIME")
-                        recordScaleState("$(VOLUME_TOTAL)", "\${{ parameters.attach_target_total }}")
-                    ]
-                }
+                common.RecordCurrentTime("ATTACH_END_TIME")
+                recordScaleState("$(VOLUME_TOTAL)", "\${{ parameters.attach_target_total }}")
             ]
         }
-        ap.Stage {
-            stage = "cleanup_resource_group"
+        job.Job {
+            job = "cleanup_resource_group"
             displayName = "Delete AKS resource group"
             dependsOn = ["create_cluster", "provision_volume", "attach_pod"]
             condition = "and(always(), \${{ parameters.run_cleanup_resource_group }})"
-            jobs = [
-                job.Job {
-                    job = "cleanup"
-                    displayName = "Delete resource group"
-                    # The same 48 hours as the other jobs: how long a resource
-                    # group with 40,000 volumes takes to delete has not been
-                    # measured, and the default 60 minutes may not be enough.
-                    timeoutInMinutes = 2880
-                    steps = [
-                        resolveCluster
-                        azure.DeleteResourceGroup(
-                            const.DEFAULT_SERVICE_CONNECTION,
-                            "$(CLUSTER_RESOURCE_GROUP)",
-                            "$(CLUSTER_SUBSCRIPTION)",
-                            # Not the default always(): without a resolved
-                            # resource group there is nothing to delete.
-                            condition = "succeeded()")
-                    ]
-                }
+            # The same 48 hours as the other jobs: how long a resource
+            # group with 40,000 volumes takes to delete has not been
+            # measured, and the default 60 minutes may not be enough.
+            timeoutInMinutes = 2880
+            steps = [
+                resolveCluster
+                azure.DeleteResourceGroup(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "$(CLUSTER_RESOURCE_GROUP)",
+                    "$(CLUSTER_SUBSCRIPTION)",
+                    # Not the default always(): without a resolved
+                    # resource group there is nothing to delete.
+                    condition = "succeeded()")
             ]
         }
     ]

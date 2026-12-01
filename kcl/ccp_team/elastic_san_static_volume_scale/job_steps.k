@@ -3,7 +3,7 @@ import lib.const
 import lib.steps.azure
 
 # Sets CLUSTER_ID, CLUSTER_SUBSCRIPTION, CLUSTER_RESOURCE_GROUP and
-# CLUSTER_NAME. The create_cluster stage starts with it too: the cluster it
+# CLUSTER_NAME. The create_cluster job starts with it too: the cluster it
 # creates is named after the run, so every later job resolves the same ID.
 resolveCluster = steps.Bash {
     displayName = "Resolve AKS cluster"
@@ -14,7 +14,7 @@ if [[ "\${{ parameters.create_cluster }}" == True ]]; then
 fi
 echo "AKS cluster: $cluster_id"
 
-# The cleanup stage deletes the resource group named in this ID, so anything
+# The cleanup job deletes the resource group named in this ID, so anything
 # but a whole AKS resource ID is rejected. Azure prints some segments in lower
 # case (resourcegroups), hence nocasematch.
 shopt -s nocasematch
