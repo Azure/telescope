@@ -169,6 +169,8 @@ class TestNodeIntegration(unittest.TestCase):
 
         # Initialize the Node instance with correct template path and mock client
         self.node = Node(
+            node_heartbeat_duration_seconds=600,
+            node_heartbeat_jitter_duration_seconds=610,
             node_count=2,
             kwok_release="v0.7.0",
             enable_metrics=True,
@@ -292,6 +294,8 @@ class TestNodeIntegration(unittest.TestCase):
     def test_build_controller_deployment_with_custom_resources(self):
         """Test custom controller resources are preserved in the deployment."""
         custom_node = Node(
+            node_heartbeat_duration_seconds=600,
+            node_heartbeat_jitter_duration_seconds=610,
             controller_cpu_request="250m",
             controller_memory_request="512Mi",
             controller_cpu_limit="750m",
@@ -318,6 +322,8 @@ class TestNodeIntegration(unittest.TestCase):
     def test_create_nodes_grouped_mode(self):
         """Test multiple-controller mode creates per-controller deployments and labels nodes."""
         grouped_node = Node(
+            node_heartbeat_duration_seconds=600,
+            node_heartbeat_jitter_duration_seconds=610,
             node_count=5,
             kwok_release="v0.7.0",
             enable_metrics=False,
@@ -500,6 +506,8 @@ class TestNodeValidation(unittest.TestCase):
         template_path = os.path.normpath(template_path)
         self.mock_k8s_client = MagicMock()
         self.node = Node(
+            node_heartbeat_duration_seconds=600,
+            node_heartbeat_jitter_duration_seconds=610,
             node_count=2,
             k8s_client=self.mock_k8s_client,
             node_manifest_path=template_path,
@@ -710,7 +718,13 @@ class TestNodeCreation(unittest.TestCase):
         return dict(replacements)
 
     def make_node(self, **kwargs):
-        return Node(kwok_release="v0.7.0", k8s_client=self.k8s_client, **kwargs)
+        return Node(
+            node_heartbeat_duration_seconds=600,
+            node_heartbeat_jitter_duration_seconds=610,
+            kwok_release="v0.7.0",
+            k8s_client=self.k8s_client,
+            **kwargs,
+        )
 
     def test_sequential_defaults_and_dra_order(self):
         node = self.make_node(node_count=3, enable_dra=True, node_create_qps=0.1)
@@ -727,7 +741,7 @@ class TestNodeCreation(unittest.TestCase):
             "kwok-node-1", 0.05, "kwok-resource-slice-1",
             "kwok-node-2", "kwok-resource-slice-2",
         ])
-        self.assertEqual(Node(k8s_client=self.k8s_client).node_create_qps, 20)
+        self.assertEqual(self.make_node().node_create_qps, 20)
 
     def test_invalid_configuration(self):
         for workers in (0, -1):

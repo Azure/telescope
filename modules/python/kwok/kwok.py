@@ -10,7 +10,7 @@ import time
 import math
 from abc import ABC, abstractmethod
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, wait
 from threading import Event, Lock
 
@@ -64,8 +64,8 @@ class KWOK(ABC):
     cidr: str = DEFAULT_CIDR
     node_ip: str = DEFAULT_NODE_IP
     node_lease_duration_seconds: int = 40
-    node_heartbeat_duration_seconds: int = DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS
-    node_heartbeat_jitter_duration_seconds: int = DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS
+    node_heartbeat_duration_seconds: int = field(kw_only=True)
+    node_heartbeat_jitter_duration_seconds: int = field(kw_only=True)
     kube_connection_qps: float = DEFAULT_KUBE_CONNECTION_QPS
     kube_connection_burst: int = DEFAULT_KUBE_CONNECTION_BURST
     controller_cpu_request: str = DEFAULT_CONTROLLER_CPU_REQUEST
