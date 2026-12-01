@@ -10,7 +10,7 @@ import time
 import math
 from abc import ABC, abstractmethod
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, wait
 from threading import Event, Lock
 
@@ -64,8 +64,8 @@ class KWOK(ABC):
     cidr: str = DEFAULT_CIDR
     node_ip: str = DEFAULT_NODE_IP
     node_lease_duration_seconds: int = 40
-    node_heartbeat_duration_seconds: int = field(kw_only=True)
-    node_heartbeat_jitter_duration_seconds: int = field(kw_only=True)
+    node_heartbeat_duration_seconds: int | None = None
+    node_heartbeat_jitter_duration_seconds: int | None = None
     kube_connection_qps: float = DEFAULT_KUBE_CONNECTION_QPS
     kube_connection_burst: int = DEFAULT_KUBE_CONNECTION_BURST
     controller_cpu_request: str = DEFAULT_CONTROLLER_CPU_REQUEST
@@ -128,8 +128,10 @@ class KWOK(ABC):
             doc for doc in stages
             if doc["metadata"]["name"] == "node-heartbeat-with-lease"
         )["spec"]["delay"]
-        delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
-        delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
+        if self.node_heartbeat_duration_seconds is not None:
+            delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
+        if self.node_heartbeat_jitter_duration_seconds is not None:
+            delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
         for doc in stages:
             execute_with_retries(
                 self.k8s_client.apply_manifest_from_file,
