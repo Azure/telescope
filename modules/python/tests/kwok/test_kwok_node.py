@@ -449,58 +449,6 @@ class TestNodeIntegration(unittest.TestCase):
             mock_deployment.spec.template.spec.containers[0].args,
         )
 
-    def test_bootstrap_overrides_heartbeat_bounds_together(self):
-        for duration, jitter, expected_delay in [
-            (300, 305, {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000}),
-            (600, 600, {"durationMilliseconds": 600000, "jitterDurationMilliseconds": 600000}),
-        ]:
-            with self.subTest(duration=duration, jitter=jitter):
-                self.mock_k8s_client.reset_mock()
-                self.mock_k8s_client.get_config_map.return_value = None
-                self.mock_k8s_client.create_template.return_value = make_rendered_config_map()
-                node = Node(
-                    node_heartbeat_duration_seconds=duration,
-                    node_heartbeat_jitter_duration_seconds=jitter,
-                    k8s_client=self.mock_k8s_client,
-                )
-                with patch("kwok.kwok.requests.get", side_effect=[
-                    make_manifest_response("kwok.yaml"),
-                    make_manifest_response("stage-fast.yaml"),
-                ]):
-                    node._bootstrap_kwok("v0.7.0", enable_metrics=False)
-                expected_stages = list(yaml.safe_load_all(make_manifest_response("stage-fast.yaml").text))
-                next(
-                    stage for stage in expected_stages
-                    if stage["metadata"]["name"] == "node-heartbeat-with-lease"
-                )["spec"]["delay"] = expected_delay
-                self.assertEqual(
-                    collect_applied_manifests(
-                        self.mock_k8s_client.apply_manifest_from_file.call_args_list, "Stage",
-                    ),
-                    expected_stages,
-                )
-
-    def test_rejects_invalid_heartbeat_configuration_before_bootstrap(self):
-        for duration, jitter, message in [
-            (300, None, "must be provided together"),
-            (None, 305, "must be provided together"),
-            (0, 305, "greater than zero"),
-            (-1, 305, "greater than zero"),
-            (300, 0, "greater than zero"),
-            (300, -1, "greater than zero"),
-            (305, 300, "jitter upper bound"),
-        ]:
-            with self.subTest(duration=duration, jitter=jitter), patch(
-                "kwok.kwok.requests.get",
-            ) as get, self.assertRaisesRegex(ValueError, message):
-                Node(
-                    node_heartbeat_duration_seconds=duration,
-                    node_heartbeat_jitter_duration_seconds=jitter,
-                    k8s_client=self.mock_k8s_client,
-                )
-            get.assert_not_called()
-        self.assertEqual(self.mock_k8s_client.mock_calls, [])
-
     def test_tear_down_nodes(self):
         """
         Test the deletion of KWOK nodes from the cluster.
@@ -1031,26 +979,13 @@ class TestNodeCreation(unittest.TestCase):
         stages = collect_applied_manifests(
             self.k8s_client.apply_manifest_from_file.call_args_list, "Stage",
         )
-        heartbeat = next(stage for stage in stages if stage["metadata"]["name"] == "node-heartbeat-with-lease")
-        self.assertEqual(
-            heartbeat["spec"]["delay"],
-            {"durationMilliseconds": 300000, "jitterDurationMilliseconds": 305000},
-        )
+        expected_stages = list(yaml.safe_load_all(make_manifest_response("stage-fast.yaml").text))
+        next(
+            stage for stage in expected_stages
+            if stage["metadata"]["name"] == "node-heartbeat-with-lease"
+        )["spec"]["delay"].update(durationMilliseconds=300000, jitterDurationMilliseconds=305000)
+        self.assertEqual(stages, expected_stages)
         self.k8s_client.create_node.assert_called_once()
-
-    def test_cli_requires_both_heartbeat_arguments(self):
-        for option in (
-            "--node-heartbeat-duration-seconds",
-            "--node-heartbeat-jitter-duration-seconds",
-        ):
-            with self.subTest(option=option), patch(
-                "sys.argv", ["kwok", "--action", "create", option, "300"],
-            ), patch("kwok.kwok.requests.get") as get, self.assertRaisesRegex(
-                ValueError, "must be provided together",
-            ):
-                main()
-            get.assert_not_called()
-        self.k8s_client.create_node.assert_not_called()
 
     def test_cli_rejects_invalid_creation_options(self):
         for option, value, error in [
@@ -1063,12 +998,6 @@ class TestNodeCreation(unittest.TestCase):
             ("--node-create-qps", "inf", ValueError),
             ("--node-create-qps", "-inf", ValueError),
             ("--node-create-qps", "invalid", SystemExit),
-            ("--node-heartbeat-duration-seconds", "0", ValueError),
-            ("--node-heartbeat-duration-seconds", "-1", ValueError),
-            ("--node-heartbeat-duration-seconds", "1.5", SystemExit),
-            ("--node-heartbeat-jitter-duration-seconds", "0", ValueError),
-            ("--node-heartbeat-jitter-duration-seconds", "-1", ValueError),
-            ("--node-heartbeat-jitter-duration-seconds", "invalid", SystemExit),
         ]:
             with self.subTest(option=option, value=value), patch(
                 "sys.argv", ["kwok", "--action", "create", f"{option}={value}"],

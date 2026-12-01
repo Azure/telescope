@@ -4,11 +4,6 @@ Node creation is sequential by default, with 50 ms spacing. Opt in with
 --node-create-workers; --node-create-qps caps aggregate attempts (including
 retries) only in parallel mode. Conflict replacement and DRA requests add API
 traffic beyond that cap. Both options are accepted but unused by validation.
-
-Node heartbeat timing follows the selected upstream release unless overridden
-with --node-heartbeat-duration-seconds and
---node-heartbeat-jitter-duration-seconds supplied together. The jitter duration is the interval's
-upper bound, not an additional delay; use 300 and 305 for a 300-305 second interval.
 """
 import argparse
 import time
@@ -34,6 +29,9 @@ NODE_CREATE_INTERVAL_SECONDS = 0.05
 NODE_CREATE_REPORT_INTERVAL_SECONDS = 10
 DEFAULT_NODE_CREATE_WORKERS = 1
 DEFAULT_NODE_CREATE_QPS = 20.0
+# Match upstream stage-fast.yaml's node-heartbeat-with-lease interval.
+DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS = 600
+DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS = 610
 CONTROLLER_READY_TIMEOUT_SECONDS = 900
 CONTROLLER_READY_POLL_INTERVAL_SECONDS = 5
 NODE_LEASE_PARALLELISM = 200
@@ -66,8 +64,8 @@ class KWOK(ABC):
     cidr: str = DEFAULT_CIDR
     node_ip: str = DEFAULT_NODE_IP
     node_lease_duration_seconds: int = 40
-    node_heartbeat_duration_seconds: int | None = None
-    node_heartbeat_jitter_duration_seconds: int | None = None
+    node_heartbeat_duration_seconds: int = DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS
+    node_heartbeat_jitter_duration_seconds: int = DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS
     kube_connection_qps: float = DEFAULT_KUBE_CONNECTION_QPS
     kube_connection_burst: int = DEFAULT_KUBE_CONNECTION_BURST
     controller_cpu_request: str = DEFAULT_CONTROLLER_CPU_REQUEST
@@ -90,7 +88,7 @@ class KWOK(ABC):
         return response.json().get("tag_name")
 
     def _bootstrap_kwok(self, kwok_release, enable_metrics):
-        """Apply shared KWOK manifests with optional heartbeat overrides and replace the ConfigMap.
+        """Apply the shared KWOK bootstrap manifests and replace the ConfigMap.
 
         Returns the upstream kwok-controller Deployment as a V1Deployment
         for the caller to use as a template for per-shard controllers.
@@ -126,13 +124,12 @@ class KWOK(ABC):
         response = execute_with_retries(requests.get, stage_fast_yaml_url, timeout=30)
         response.raise_for_status()
         stages = [doc for doc in yaml.safe_load_all(response.text) if doc]
-        if self.node_heartbeat_duration_seconds is not None:
-            delay = next(
-                doc for doc in stages
-                if doc["metadata"]["name"] == "node-heartbeat-with-lease"
-            )["spec"]["delay"]
-            delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
-            delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
+        delay = next(
+            doc for doc in stages
+            if doc["metadata"]["name"] == "node-heartbeat-with-lease"
+        )["spec"]["delay"]
+        delay["durationMilliseconds"] = self.node_heartbeat_duration_seconds * 1000
+        delay["jitterDurationMilliseconds"] = self.node_heartbeat_jitter_duration_seconds * 1000
         for doc in stages:
             execute_with_retries(
                 self.k8s_client.apply_manifest_from_file,
@@ -374,17 +371,6 @@ class Node(KWOK):
     node_create_qps: float = DEFAULT_NODE_CREATE_QPS
 
     def __post_init__(self):
-        if ((self.node_heartbeat_duration_seconds is None)
-                != (self.node_heartbeat_jitter_duration_seconds is None)):
-            raise ValueError(
-                "--node-heartbeat-duration-seconds and "
-                "--node-heartbeat-jitter-duration-seconds must be provided together."
-            )
-        if self.node_heartbeat_duration_seconds is not None:
-            if self.node_heartbeat_duration_seconds <= 0 or self.node_heartbeat_jitter_duration_seconds <= 0:
-                raise ValueError("Node heartbeat durations must be greater than zero.")
-            if self.node_heartbeat_jitter_duration_seconds < self.node_heartbeat_duration_seconds:
-                raise ValueError("Node heartbeat jitter upper bound must be at least the duration.")
         if self.node_create_workers < 1:
             raise ValueError("node_create_workers must be greater than zero.")
         if not math.isfinite(self.node_create_qps) or self.node_create_qps <= 0:
@@ -909,14 +895,15 @@ def main():
     parser.add_argument(
         "--node-heartbeat-duration-seconds",
         type=int,
-        help="Node heartbeat interval lower bound in seconds; requires "
-             "--node-heartbeat-jitter-duration-seconds (default: upstream release value).",
+        default=DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS,
+        help=f"Node heartbeat interval lower bound in seconds (default: {DEFAULT_NODE_HEARTBEAT_DURATION_SECONDS}).",
     )
     parser.add_argument(
         "--node-heartbeat-jitter-duration-seconds",
         type=int,
+        default=DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS,
         help="Node heartbeat interval upper bound in seconds, not an additional delay "
-             "(default: upstream release value); requires --node-heartbeat-duration-seconds.",
+             f"(default: {DEFAULT_NODE_HEARTBEAT_JITTER_DURATION_SECONDS}).",
     )
     parser.add_argument(
         "--pod-play-stage-parallelism",
