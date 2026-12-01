@@ -88,6 +88,10 @@ output = ap.Pipeline {
                     common.RecordCurrentTime("JOB_START_TIME"),
                     common.SetRunId(),
                     common.InstallPythonDependencies(),
+                    steps.Task {
+                        task = "KubeloginInstaller@0"
+                        displayName = "Install kubelogin"
+                    },
                     azure.Login(
                         SERVICE_CONNECTION,
                         SUBSCRIPTION_ID,
@@ -109,6 +113,9 @@ az aks create \\
   --location "${LOCATION}" \\
   --kubernetes-version "1.36" \\
   --tier standard \\
+  --enable-aad \\
+  --enable-azure-rbac \\
+  --disable-local-accounts \\
   --network-plugin azure \\
   --network-plugin-mode overlay \\
   --network-dataplane cilium \\
@@ -140,6 +147,10 @@ az aks create \\
                         CLUSTER,
                         RESOURCE_GROUP,
                         SUBSCRIPTION_ID),
+                    azure.AzCli(
+                        SERVICE_CONNECTION,
+                        "Convert kubeconfig to Entra ID login",
+                        "kubelogin convert-kubeconfig -l azurecli"),
                     health.ValidateWorkloadHealth(
                         SERVICE_CONNECTION,
                         "daemonset",
