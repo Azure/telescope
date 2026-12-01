@@ -5469,7 +5469,7 @@ jobs:
             'include "checks";
             def reread_result($rep):
                 [$runs[] | select(.scenario == "29" and .rep == $rep)]
-                | if length == 1 then .[0].result else failed("expected one bf2 re-read \($rep), found \(length)") end;
+                | if length == 1 then .[0].result + {start: .[0].start, "end": .[0].end} else failed("expected one bf2 re-read \($rep), found \(length)") end;
             {side: "bf2", first: reread_result(1), second: reread_result(2), blob_bytes_by_rep: $concurrent[0].blob_bytes_by_rep}
             | {side} + reread_summary' \
             >> "$POSIX_WORK/reread.jsonl" || fail "could not summarize the bf2 re-reads"
@@ -5482,7 +5482,7 @@ jobs:
             'include "checks";
             def reread_result($rep):
                 [$runs[] | select(.scenario == "29" and .rep == $rep)]
-                | if length == 1 then .[0].result else failed("expected one alluxio re-read \($rep), found \(length)") end;
+                | if length == 1 then .[0].result + {start: .[0].start, "end": .[0].end} else failed("expected one alluxio re-read \($rep), found \(length)") end;
             {side: "alluxio", first: reread_result(1), second: reread_result(2), blob_bytes_by_rep: $concurrent[0].blob_bytes_by_rep} + {counters: {before: $before, between: $between, after: $after}}
             | {side} + reread_summary' \
             >> "$POSIX_WORK/reread.jsonl" || fail "could not summarize the alluxio re-reads"
