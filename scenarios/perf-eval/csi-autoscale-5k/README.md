@@ -20,7 +20,7 @@ Ready only after reading back its own data from the mounted disk.
 | Pods and distinct data disks at limit 4 | **19,980** |
 | PVC request per pod | **4 GiB** |
 | Random batch increment | **400-1,000 pods**; the final batch can be smaller |
-| Configured batch interval | **20 minutes** |
+| Minimum batch interval | **20 minutes**, extended while unassigned Pending pods exceed 300 |
 
 The pod target is `4995 * live disk limit`, not a hard-coded 19,980.
 Both the benchmark and manual qualification pipelines use this workload-node
@@ -112,9 +112,16 @@ uses the following flow:
 3. **Submit overlapping batches.** Submit the first batch immediately after
    bootstrap. Draw a new random increment of 400-1,000 pods for every batch and
    cap total replicas at `4995 * live disk limit`.
-4. **Maintain the configured cadence.** Request the next batch 20 minutes after
-   the preceding request, regardless of earlier pod readiness. Early readiness
-   does not shorten the interval. API work can delay the actual next request.
+4. **Gate the next batch on backlog.** Wait at least 20 minutes after the
+   preceding request, then submit only when at most **300** workload pods are
+   both Pending and unassigned. Assigned Pending pods do not block submission.
+   The first ramp batch remains immediate after bootstrap. A new batch can
+   temporarily take the backlog above 300; this is a pre-batch threshold, not
+   a hard cap. Each subsequent interval starts from the actual batch request,
+   with no catch-up bursts. Monitoring and overpacking recovery continue while
+   deferred. If the backlog remains above 300, fail after the configured stage
+   timeout measured from when the next batch became due. The final readiness
+   timeout still starts at the last submitted batch.
 5. **Require disk-driven scale-out evidence.** For at least one newly requested
    ramp pod, require both a `FailedScheduling` event identifying a positive
    volume-count limit and a `TriggeredScaleUp` event. Evidence is required once
@@ -128,6 +135,10 @@ For example, random increments 400, 800, 1,000 produce pod totals
 `1 -> 401 -> 1201 -> 2201` and workload node targets `1 -> 101 -> 301 -> 551`.
 Intermediate node targets are `ceil(requested pods / live disk limit)`, not
 isolated topology checks: batches overlap. The number of stages varies per run.
+This backlog-gated ramp intentionally differs from the previous unconditional
+20-minute cadence. It limits accumulated unscheduled demand but does not
+guarantee faster completion or an absolute backlog cap if nodes later fail.
+The JSON report records `max_unassigned_pending_pods` as 300.
 No HPA is needed. Autoscaler maximums are ceilings, not desired node counts,
 and assigned pods blocked on disk attachment generally do not trigger scale-out.
 
@@ -211,6 +222,7 @@ even without code changes. Manual runs are also supported.
 | Budget | Current setting |
 |--------|-----------------|
 | Bootstrap scale-up | 5 hours |
+| Backlog gate wait, starting when each next batch becomes due | 5 hours |
 | Final readiness wait, starting at the last replica request | 5 hours |
 | Storage cleanup | 6 hours |
 | Workload-node scale-down after storage cleanup | 6 hours |
@@ -219,8 +231,10 @@ even without code changes. Manual runs are also supported.
 
 At a disk limit of four, the 19,980-pod target takes 20-50 random ramp batches.
 The configured intervals alone span approximately **6 hours 20 minutes to
-16 hours 20 minutes**, from the first ramp request to the last, before API
-delays. Earlier Pending batches do not stop later submissions. These settings
+16 hours 20 minutes**, from the first ramp request to the last, before backlog
+deferrals and API delays. More than 300 unassigned Pending pods defer the next
+batch; assigned Pending pods do not. Deferrals can extend the overall run
+substantially, up to the pipeline job limit. These settings
 are execution budgets, not guarantees of completion or strict request timeouts.
 Provisioning, recovery, validation, and cleanup all consume time.
 
@@ -253,7 +267,8 @@ Provisioning, recovery, validation, and cleanup all consume time.
 requested replicas, workload node target, request timestamp, pod readiness
 samples, and result. Bootstrap retains its isolated node/storage timings and
 event messages. Overlapping batches do not report isolated topology timings.
-The report records `batch_interval_seconds`, `ramp_scale_up_evidence`,
+The report records `batch_interval_seconds`, `max_unassigned_pending_pods`,
+`ramp_scale_up_evidence`,
 `final_pods_per_node`, and `ramp_all_pods_storage_ready_seconds` (elapsed from
 the first ramp request until final readiness). Ramp batches are marked successful
 only after final validation passes. `new_pod_count` records the actual

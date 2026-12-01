@@ -26,6 +26,7 @@ DRIVER = "disk.csi.azure.com"
 WORKLOAD = "disk-workload"
 LABEL = f"app={WORKLOAD}"
 MAX_WORKLOAD_NODES = 5000
+MAX_UNASSIGNED_PENDING_PODS = 1000
 RECOVERY_CHECK_SECONDS = 60
 RECOVERY_GRACE_SECONDS = 120
 RECOVERY_MAX_ATTEMPTS = 3
@@ -497,7 +498,9 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
     stages = []
     evidence = None
     progress = None
+    backlog_logged_at = None
     recovery = {"next_check": 0, "pending": {}, "attempts": {}}
+    report["max_unassigned_pending_pods"] = MAX_UNASSIGNED_PENDING_PODS
     report["overpacking_recovery"] = {
         "check_interval_seconds": RECOVERY_CHECK_SECONDS,
         "grace_period_seconds": RECOVERY_GRACE_SECONDS,
@@ -507,7 +510,22 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
     }
     while True:
         now = time.monotonic()
-        if target is not None and now >= next_request:
+        pods = None
+        backlog = 0
+        if target is not None and now >= next_request and stages:
+            pods = kube.api.list_namespaced_pod(namespace, label_selector=LABEL).items
+            backlog = sum(
+                pod.status.phase == "Pending" and not pod.spec.node_name for pod in pods
+            )
+        if backlog > MAX_UNASSIGNED_PENDING_PODS:
+            if backlog_logged_at is None or now - backlog_logged_at >= 60:
+                logger.info(
+                    "Deferring next batch: unassigned Pending pods=%s, threshold=%s",
+                    backlog, MAX_UNASSIGNED_PENDING_PODS,
+                )
+                backlog_logged_at = now
+        elif target is not None and now >= next_request:
+            now = time.monotonic()
             expected_nodes, replicas, _ = target
             requested_at = datetime.now(timezone.utc).isoformat()
             stage = {
@@ -530,9 +548,12 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
             next_request = now + batch_interval
             deadline = now + timeout
             target = next(targets, None)
+            backlog_logged_at = None
+            pods = None
 
         nodes = kube.get_nodes(label_selector=selector)
-        pods = kube.api.list_namespaced_pod(namespace, label_selector=LABEL).items
+        if pods is None:
+            pods = kube.api.list_namespaced_pod(namespace, label_selector=LABEL).items
         if len(nodes) > node_count:
             raise ValueError(f"Expected at most {node_count} workload nodes, found {len(nodes)}")
         recover_overpacked_pods(
@@ -600,12 +621,21 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
             for stage, _ in stages:
                 stage["result"] = "success"
             return
+        if backlog > MAX_UNASSIGNED_PENDING_PODS and observed >= next_request + timeout:
+            raise TimeoutError(
+                f"Batch backlog wait timed out: unassigned_pending_pods={backlog}, "
+                f"threshold={MAX_UNASSIGNED_PENDING_PODS}, submitted_pods={previous_replicas}, "
+                f"observed_nodes={len(nodes)}"
+            )
         if target is None and observed >= deadline:
             raise TimeoutError(
                 f"Ramp timed out: expected_nodes={node_count}, observed_nodes={len(nodes)}, "
                 f"observed_pods={len(pods)}, disk_limit_scale_up_evidence={evidence}"
             )
-        delay = 5 if target is None else min(5, max(0, next_request - time.monotonic()))
+        delay = (
+            5 if target is None or backlog > MAX_UNASSIGNED_PENDING_PODS
+            else min(5, max(0, next_request - time.monotonic()))
+        )
         time.sleep(delay)
 
 
@@ -799,7 +829,7 @@ def main():
     run.add_argument("--storage-class", default="managed-csi")
     run.add_argument("--timeout-seconds", type=int, default=1800)
     run.add_argument("--batch-interval-seconds", type=int, default=0,
-                     help="Submit overlapping batches at this interval; zero waits for each batch")
+                     help="Minimum interval between backlog-gated batches; zero waits for each batch")
     run.add_argument("--scale-down-timeout-seconds", type=int, default=1800)
     run.add_argument("--storage-cleanup-timeout-minutes", type=int, default=30)
     run.add_argument("--report-file", required=True)

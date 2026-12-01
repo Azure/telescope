@@ -82,6 +82,84 @@ def test_timed_ramp_submits_every_20_minutes(_cleanup, tmp_path, ramp_clock, mod
 
 
 @patch.object(disk, "cleanup", return_value={})
+@pytest.mark.parametrize(
+    "pending_count,assigned,second_request",
+    [(300, False, 1200), (301, False, 1205), (301, True, 1200)],
+)
+def test_backlog_gate_threshold_and_actual_batch_cadence(
+        _cleanup, tmp_path, ramp_clock, monkeypatch, pending_count, assigned, second_request):
+    monkeypatch.setattr(disk.random, "randint", lambda *_: 400)
+    kube = cluster(disks_per_node=4)
+    list_pods = kube.api.list_namespaced_pod.side_effect
+    scale = kube.app.patch_namespaced_stateful_set_scale.side_effect
+    requests = []
+
+    def request(name, namespace, body):
+        requests.append((ramp_clock.now, body["spec"]["replicas"]))
+        scale(name, namespace, body)
+
+    def pods(*args, **kwargs):
+        result = list_pods(*args, **kwargs)
+        if ramp_clock.now < 1205:
+            for item in result.items[1:pending_count + 1]:
+                item.status.phase = "Pending"
+                item.status.conditions = []
+                if not assigned:
+                    item.spec.node_name = None
+        return result
+
+    kube.app.patch_namespaced_stateful_set_scale.side_effect = request
+    kube.api.list_namespaced_pod.side_effect = pods
+    report = disk.execute(
+        kube, 201, "cas=dedicated", "managed-csi", 30, 30, 1,
+        tmp_path / "report.json", batch_interval=1200,
+    )
+    assert requests == [
+        (0, 1), (0, 401), (second_request, 801), (second_request + 1200, 804),
+    ]
+    assert report["result"] == "success"
+    assert report["max_unassigned_pending_pods"] == 300
+    assert len(report["pod_timings"]) == 804
+    assert report["pod_readiness_e2e_seconds"]["complete"]
+    _cleanup.assert_called_once()
+
+
+@patch.object(disk, "cleanup", return_value={})
+@patch.object(disk, "recover_overpacked_pods", wraps=disk.recover_overpacked_pods)
+def test_stalled_backlog_times_out_without_submitting_more_pods(
+        recovery, _cleanup, tmp_path, ramp_clock, monkeypatch):
+    monkeypatch.setattr(disk.random, "randint", lambda *_: 400)
+    kube = cluster(disks_per_node=4)
+    list_pods = kube.api.list_namespaced_pod.side_effect
+
+    def pods(*args, **kwargs):
+        result = list_pods(*args, **kwargs)
+        for item in result.items[1:302]:
+            item.status.phase = "Pending"
+            item.status.conditions = []
+            item.spec.node_name = None
+        return result
+
+    kube.api.list_namespaced_pod.side_effect = pods
+    path = tmp_path / "report.json"
+    with pytest.raises(TimeoutError, match="Batch backlog wait timed out.*=301"):
+        disk.execute(
+            kube, 201, "cas=dedicated", "managed-csi", 10, 30, 1,
+            path, batch_interval=1200,
+        )
+    assert ramp_clock.now == 1210
+    assert [call.args[2]["spec"]["replicas"]
+            for call in kube.app.patch_namespaced_stateful_set_scale.call_args_list] == [1, 401]
+    report = json.loads(path.read_text())
+    assert report["result"] == "failure"
+    assert report["max_unassigned_pending_pods"] == 300
+    assert not report["pod_readiness_e2e_seconds"]["complete"]
+    assert (tmp_path / "pod-readiness.csv").exists()
+    assert recovery.call_count > 240
+    _cleanup.assert_called_once()
+
+
+@patch.object(disk, "cleanup", return_value={})
 @pytest.mark.parametrize("failure", ["pending", "evidence", "disks", "limit", "extra-nodes"])
 def test_timed_ramp_failure_exports_and_cleans_up(
         _cleanup, tmp_path, ramp_clock, failure):
