@@ -35,6 +35,19 @@ steps:
     cloud: ${{ parameters.cloud }}
 
 - ${{ if eq(parameters.engine, 'clusterloader2') }}:
+  - task: PublishTestResults@2
+    displayName: "Publish CL2 test results"
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: '**/results/junit.xml'
+      searchFolder: '$(Pipeline.Workspace)/s/modules/python/clusterloader2'
+      mergeTestResults: true
+      testRunTitle: 'ClusterLoader2 $(SCENARIO_NAME) - $(System.JobDisplayName)'
+      failTaskOnFailedTests: false
+      failTaskOnFailureToPublishResults: true
+      publishRunAttachments: true
+
   - bash: |
       set -euo pipefail
       status=0
@@ -46,7 +59,7 @@ steps:
           echo "##vso[task.logissue type=error]Invalid CL2 exit status in $file"
           status=1
         elif (( code != 0 && status == 0 )); then
-          echo "##vso[task.logissue type=error]The CL2 runner reported a non-zero status code $code. Make sure to check the Run Benchmark logs and any attached CL2 log to confirm the cause and whether the error is expected!"
+          echo "##vso[task.logissue type=error]The CL2 runner exited with code $code. See the Tests tab for CL2 failure details (when available) and the attached CL2 log for full context."
           status=$code
         fi
         artifact="${file%.exit-code}.log"
@@ -55,3 +68,4 @@ steps:
       if [[ "$found" == false ]]; then echo "CL2 Job exit status missing" >&2; exit 1; fi
       exit "$status"
     displayName: "Return CL2 Job exit status after collection"
+    condition: succeededOrFailed()
