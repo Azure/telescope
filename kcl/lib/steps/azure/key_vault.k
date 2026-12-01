@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # resolveKeyVaultResourceId returns a script that validates keyId and sets
 # KEY_VAULT_RESOURCE_ID to the resource ID of the vault that holds the key.
@@ -30,6 +31,22 @@ GrantKeyVaultKmsAccess = lambda \
     principalId: str, \
     condition: str = Undefined \
     -> steps.Step {
+    GrantKeyVaultKmsAccess2(
+        subscription = subscription,
+        keyId = keyId,
+        principalId = principalId,
+        condition = condition,
+        serviceConnection = serviceConnection
+    )
+}
+
+GrantKeyVaultKmsAccess2 = lambda \
+    subscription: str, \
+    keyId: str, \
+    principalId: str, \
+    condition: str = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 ${resolveKeyVaultResourceId(subscription, keyId)}
 for role in "Key Vault Crypto User" "Key Vault Contributor"; do
@@ -50,6 +67,22 @@ RevokeKeyVaultKmsAccess = lambda \
     keyId: str, \
     principalId: str, \
     condition: str = Undefined \
+    -> steps.Step {
+    RevokeKeyVaultKmsAccess2(
+        subscription = subscription,
+        keyId = keyId,
+        principalId = principalId,
+        condition = condition,
+        serviceConnection = serviceConnection
+    )
+}
+
+RevokeKeyVaultKmsAccess2 = lambda \
+    subscription: str, \
+    keyId: str, \
+    principalId: str, \
+    condition: str = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     script = """
 ${resolveKeyVaultResourceId(subscription, keyId)}

@@ -1,9 +1,22 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 MAX_CONSECUTIVE_APISERVER_ERRORS = 20
 
 RunClusterLoader2 = lambda serviceConnection: str, namespace: str, manifest: str -> steps.Step {
+    RunClusterLoader22(
+        namespace = namespace,
+        manifest = manifest,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunClusterLoader22 = lambda \
+    namespace: str, \
+    manifest: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 set +eo pipefail
 kubectl create namespace "${namespace}" || true

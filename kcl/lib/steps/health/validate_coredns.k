@@ -6,6 +6,18 @@ import lib.steps.azure
 # valid ClusterIP. For pod/controller health, pair with
 # ValidateWorkloadHealth(kind="deployment", name="coredns", namespace="kube-system").
 ValidateCoreDNS = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+    ValidateCoreDNS2(
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateCoreDNS2 = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate coredns"
     script = """
 set +e

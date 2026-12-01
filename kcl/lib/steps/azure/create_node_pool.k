@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # NodePool describes a single AKS node pool: a unique pool name, the VM SKU,
 # the desired node count, and optional taint/labels. Setting minCount and
@@ -63,6 +64,24 @@ create_node_pool() {
 """
 
 CreateNodePool = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, pool: NodePool, noWait: bool = False -> steps.Step {
+    CreateNodePool2(
+        cluster = cluster,
+        resourceGroup = resourceGroup,
+        subscription = subscription,
+        pool = pool,
+        noWait = noWait,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateNodePool2 = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    pool: NodePool, \
+    noWait: bool = False, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     flagDecision = [
         "--node-taints ${pool.taintPrefix}=true:NoSchedule" if pool.taintPrefix else "",
         "--labels \"${pool.labels}\"" if pool.labels else "",
@@ -123,6 +142,34 @@ CreateNodePoolsFromPipelineParameter = lambda \
     vnetSubnetId: str = "", \
     osSKU: str = "", \
     linuxOsConfig: str = "" \
+    -> steps.Step {
+    CreateNodePoolsFromPipelineParameter2(
+        cluster = cluster,
+        resourceGroup = resourceGroup,
+        subscription = subscription,
+        sku = sku,
+        totalNodesParameterName = totalNodesParameterName,
+        maxNodesPerPool = maxNodesPerPool,
+        namePrefix = namePrefix,
+        vnetSubnetId = vnetSubnetId,
+        osSKU = osSKU,
+        linuxOsConfig = linuxOsConfig,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateNodePoolsFromPipelineParameter2 = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    sku: str, \
+    totalNodesParameterName: str, \
+    maxNodesPerPool: int = 800, \
+    namePrefix: str = "workerpool", \
+    vnetSubnetId: str = "", \
+    osSKU: str = "", \
+    linuxOsConfig: str = "", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert maxNodesPerPool > 0, "maxNodesPerPool must be positive"
     assert namePrefix, "namePrefix must not be empty"

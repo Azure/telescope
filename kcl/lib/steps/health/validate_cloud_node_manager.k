@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # cloud-node-manager: verify the cloud provider integration by checking that
@@ -6,6 +7,18 @@ import lib.steps.azure
 # with ValidateWorkloadHealth(kind="daemonset", name="cloud-node-manager",
 # namespace="kube-system") from k8s/validate_workload.k.
 ValidateCloudNodeManager = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+    ValidateCloudNodeManager2(
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateCloudNodeManager2 = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate cloud-node-manager"
     script = """
 set +e

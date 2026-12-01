@@ -1,6 +1,23 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 CreateManagedIdentity = lambda serviceConnection: str, subscription: str, resourceGroup: str, name: str, exportVar: str = "IDENTITY" -> steps.Step {
+    CreateManagedIdentity2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        name = name,
+        exportVar = exportVar,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateManagedIdentity2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    name: str, \
+    exportVar: str = "IDENTITY", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     AzCli(serviceConnection, "Create managed identity ${name}", """
 az identity create \\
   --resource-group "${resourceGroup}" \\

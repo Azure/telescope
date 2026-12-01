@@ -1,7 +1,32 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 SeedWarpDataset = lambda serviceConnection: str, subscription: str, resourceGroup: str, cluster: str, location: str, storageAccount: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    SeedWarpDataset2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        cluster = cluster,
+        location = location,
+        storageAccount = storageAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+SeedWarpDataset2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    cluster: str, \
+    location: str, \
+    storageAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Create Blob storage and seed ${OBJECT_COUNT} objects"

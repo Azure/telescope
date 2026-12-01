@@ -1,7 +1,28 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 InstallOperator = lambda serviceConnection: str, registryName: str, registrySubscription: str, operatorImage: str, operatorChart: str, workDir: str, resultDir: str -> steps.Step {
+    InstallOperator2(
+        registryName = registryName,
+        registrySubscription = registrySubscription,
+        operatorImage = operatorImage,
+        operatorChart = operatorChart,
+        workDir = workDir,
+        resultDir = resultDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+InstallOperator2 = lambda \
+    registryName: str, \
+    registrySubscription: str, \
+    operatorImage: str, \
+    operatorChart: str, \
+    workDir: str, \
+    resultDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Install the Alluxio operator"
@@ -35,6 +56,24 @@ done
 }
 
 CreateAlluxioCluster = lambda serviceConnection: str, alluxioImage: str, manifest: str, licenseManifest: str, workDir: str, resultDir: str -> steps.Step {
+    CreateAlluxioCluster2(
+        alluxioImage = alluxioImage,
+        manifest = manifest,
+        licenseManifest = licenseManifest,
+        workDir = workDir,
+        resultDir = resultDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateAlluxioCluster2 = lambda \
+    alluxioImage: str, \
+    manifest: str, \
+    licenseManifest: str, \
+    workDir: str, \
+    resultDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Create Alluxio and apply the deployment license"
@@ -64,6 +103,28 @@ done
 }
 
 MountBlobStorage = lambda serviceConnection: str, storageAccount: str, container: str, sasVariable: str, mountPath: str, manifest: str, workDir: str, resultDir: str -> steps.Step {
+    MountBlobStorage2(
+        storageAccount = storageAccount,
+        container = container,
+        sasVariable = sasVariable,
+        mountPath = mountPath,
+        manifest = manifest,
+        workDir = workDir,
+        resultDir = resultDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+MountBlobStorage2 = lambda \
+    storageAccount: str, \
+    container: str, \
+    sasVariable: str, \
+    mountPath: str, \
+    manifest: str, \
+    workDir: str, \
+    resultDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     # The UFS resource is named after the mount path: /blob becomes alluxio-blob.
     ufsName = "alluxio" + mountPath.replace("/", "-")
     azure.AzCli(

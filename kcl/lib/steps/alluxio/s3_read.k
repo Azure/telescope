@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import json
 import lib.steps.azure
 
@@ -142,6 +143,32 @@ StorageAccountFunctionStart = lambda name: str, extraLocals: str, resourceGroup:
 }
 
 SeedS3ReadData = lambda serviceConnection: str, subscription: str, resourceGroup: str, localLocation: str, remoteLocation: str, localAccount: str, remoteAccount: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    SeedS3ReadData2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        localLocation = localLocation,
+        remoteLocation = remoteLocation,
+        localAccount = localAccount,
+        remoteAccount = remoteAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+SeedS3ReadData2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    localLocation: str, \
+    remoteLocation: str, \
+    localAccount: str, \
+    remoteAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     assert localAccount != remoteAccount, "the local and remote storage accounts must differ"
     azure.AzCli(
         serviceConnection
@@ -213,6 +240,22 @@ jq -n \\
 
 # workerCount is the number of workerpool nodes, each of which must report its disk ready.
 PrepareWorkerNvme = lambda serviceConnection: str, manifest: str, workDir: str, resultDir: str, workerCount: int = S3_READ_WORKER_COUNT -> steps.Step {
+    PrepareWorkerNvme2(
+        manifest = manifest,
+        workDir = workDir,
+        resultDir = resultDir,
+        workerCount = workerCount,
+        serviceConnection = serviceConnection
+    )
+}
+
+PrepareWorkerNvme2 = lambda \
+    manifest: str, \
+    workDir: str, \
+    resultDir: str, \
+    workerCount: int = S3_READ_WORKER_COUNT, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Mount the local NVMe disk on every worker node"
@@ -287,6 +330,22 @@ redact() {
 }
 
 CreateS3ReadClients = lambda serviceConnection: str, manifest: str, script: str, workDir: str, resultDir: str -> steps.Step {
+    CreateS3ReadClients2(
+        manifest = manifest,
+        script = script,
+        workDir = workDir,
+        resultDir = resultDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateS3ReadClients2 = lambda \
+    manifest: str, \
+    script: str, \
+    workDir: str, \
+    resultDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Create the S3 read client pods"
@@ -326,6 +385,22 @@ kubectl get pods -n alx-ns -l app=s3c -o json |
 
 # Checkpoint objects are set-<1..6>/part-<0..7>.bin; set n is written by pod s3c-((n - 1) % S3_READ_CLIENT_COUNT + 1).
 SeedCheckpointSets = lambda serviceConnection: str, localAccount: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    SeedCheckpointSets2(
+        localAccount = localAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+SeedCheckpointSets2 = lambda \
+    localAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Generate the checkpoint sets in the clients"
@@ -477,6 +552,26 @@ jq -n '{checkpoint_sets: 6, checkpoint_parts_per_set: 8, checkpoint_object_count
 # datasets; later groups append to that index. Dataset local is Alluxio bucket "blob" (mount
 # /blob) and the local account; remote is bucket "xregion" (mount /xregion) and the remote account.
 RunS3ReadScenarios = lambda serviceConnection: str, localAccount: str, remoteAccount: str, workDir: str, resultDir: str, checksDir: str, scenarios: [S3ReadScenario] -> steps.Step {
+    RunS3ReadScenarios2(
+        localAccount = localAccount,
+        remoteAccount = remoteAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        scenarios = scenarios,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunS3ReadScenarios2 = lambda \
+    localAccount: str, \
+    remoteAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    scenarios: [S3ReadScenario], \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     assert localAccount != remoteAccount, "the local and remote storage accounts must differ"
     first = scenarios == S3_READ_SCENARIO_GROUPS[0]
     label = "${scenarios[0].id}-${scenarios[-1].id}" if len(scenarios) > 1 else "${scenarios[0].id}"
@@ -626,6 +721,26 @@ warm_dataset() {
 # It needs no SAS: the SAS files are mounted in the client pods, so the step handles no secret
 # and needs no redact.
 RunCheckpointLoad = lambda serviceConnection: str, subscription: str, resourceGroup: str, localAccount: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    RunCheckpointLoad2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        localAccount = localAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunCheckpointLoad2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    localAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     assert localAccount != "", "the local storage account name must be set"
     azure.AzCli(
         serviceConnection

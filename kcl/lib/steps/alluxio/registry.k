@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # Creates the namespaces alx-ns and alluxio-operator, each with the pull Secret alluxio-acr. The registry
@@ -6,6 +7,24 @@ import lib.steps.azure
 # images later than that runs the step again with isRefresh, which replaces the Secret in the existing
 # namespaces.
 ConfigureImagePullAccess = lambda serviceConnection: str, registryName: str, registrySubscription: str, workDir: str, resultDir: str, isRefresh: bool = False -> steps.Step {
+    ConfigureImagePullAccess2(
+        registryName = registryName,
+        registrySubscription = registrySubscription,
+        workDir = workDir,
+        resultDir = resultDir,
+        isRefresh = isRefresh,
+        serviceConnection = serviceConnection
+    )
+}
+
+ConfigureImagePullAccess2 = lambda \
+    registryName: str, \
+    registrySubscription: str, \
+    workDir: str, \
+    resultDir: str, \
+    isRefresh: bool = False, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         ("Refresh" if isRefresh else "Configure") + " short-lived ACR image pull credentials"

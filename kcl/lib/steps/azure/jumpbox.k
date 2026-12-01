@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # Match RunClusterLoader2's cutoff. With the default 30-second poll interval, this tolerates
 # about 10 minutes of transient API-server failures without allowing an indefinite wait.
@@ -64,6 +65,34 @@ CreateJumpbox = lambda \
     image: str = "Ubuntu2204", \
     cloudInit: str = DEFAULT_JUMPBOX_CLOUD_INIT, \
     roles: [RoleAssignment] = DEFAULT_AKS_JUMPBOX_ROLES \
+    -> steps.Step {
+    CreateJumpbox2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        name = name,
+        vnetName = vnetName,
+        subnetName = subnetName,
+        adminUsername = adminUsername,
+        vmSize = vmSize,
+        image = image,
+        cloudInit = cloudInit,
+        roles = roles,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateJumpbox2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    name: str, \
+    vnetName: str, \
+    subnetName: str = "jumpbox", \
+    adminUsername: str = "azureuser", \
+    vmSize: str = "Standard_D16ds_v5", \
+    image: str = "Ubuntu2204", \
+    cloudInit: str = DEFAULT_JUMPBOX_CLOUD_INIT, \
+    roles: [RoleAssignment] = DEFAULT_AKS_JUMPBOX_ROLES, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     rgScopeExpr = "$(az group show --name \"${resourceGroup}\" --subscription \"${subscription}\" --query id -o tsv)"
     roleAssignments = "\n".join([
@@ -166,6 +195,24 @@ UploadTextFileToJumpbox = lambda \
     localFile: str, \
     remoteFile: str \
     -> steps.Step {
+    UploadTextFileToJumpbox2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        vmName = vmName,
+        localFile = localFile,
+        remoteFile = remoteFile,
+        serviceConnection = serviceConnection
+    )
+}
+
+UploadTextFileToJumpbox2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    vmName: str, \
+    localFile: str, \
+    remoteFile: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 ${_RUN_SCRIPT_ON_JUMPBOX_FUNCTION}
 
@@ -216,6 +263,24 @@ RunScriptOnJumpbox = lambda \
     displayName: str, \
     command: str \
     -> steps.Step {
+    RunScriptOnJumpbox2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        vmName = vmName,
+        displayName = displayName,
+        command = command,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunScriptOnJumpbox2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    vmName: str, \
+    displayName: str, \
+    command: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 ${_RUN_SCRIPT_ON_JUMPBOX_FUNCTION}
 
@@ -241,6 +306,22 @@ ApplyManifestOnJumpbox = lambda \
     resourceGroup: str, \
     vmName: str, \
     manifest: str \
+    -> [steps.Step] {
+    ApplyManifestOnJumpbox2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        vmName = vmName,
+        manifest = manifest,
+        serviceConnection = serviceConnection
+    )
+}
+
+ApplyManifestOnJumpbox2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    vmName: str, \
+    manifest: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> [steps.Step] {
     remoteManifest = "/var/tmp/telescope/$(Build.BuildId)/manifest.yaml"
     [
@@ -269,11 +350,11 @@ kubectl apply -f "${remoteManifest}"
 }
 
 _WaitForClusterLoader2CompletionOnJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
-    pollIntervalSeconds: int = 30 \
+    pollIntervalSeconds: int = 30, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert pollIntervalSeconds > 0, "pollIntervalSeconds must be positive"
     script = """
@@ -340,6 +421,24 @@ RunClusterLoader2OnJumpbox = lambda \
     cl2ConfigFile: str, \
     pollIntervalSeconds: int = 30 \
     -> [steps.Step] {
+    RunClusterLoader2OnJumpbox2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        vmName = vmName,
+        cl2ConfigFile = cl2ConfigFile,
+        pollIntervalSeconds = pollIntervalSeconds,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunClusterLoader2OnJumpbox2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    vmName: str, \
+    cl2ConfigFile: str, \
+    pollIntervalSeconds: int = 30, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> [steps.Step] {
     remoteCl2ConfigFile = "/var/tmp/telescope/$(Build.BuildId)/cl2.yaml"
     [
         UploadTextFileToJumpbox(
@@ -366,11 +465,11 @@ kubectl apply -f "${remoteCl2ConfigFile}"
 """
         ),
         _WaitForClusterLoader2CompletionOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
-            pollIntervalSeconds
+            pollIntervalSeconds,
+            serviceConnection
         ),
     ]
 }

@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 WarpGetSetup = lambda phase: "cold-start" | "warm-cache", workDir: str, resultDir: str, checksDir: str -> str {
@@ -18,6 +19,20 @@ warp_get=(/tools/warp get "--host=$hosts" --bucket=blob --access-key=warp --secr
 }
 
 RunColdWarpGet = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    RunColdWarpGet2(
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunColdWarpGet2 = lambda \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Run single-pass cold-start Warp GET"
@@ -53,6 +68,20 @@ zstd -dc "${resultDir}/cold-start.csv.zst" |
 }
 
 RunWarmWarpGet = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    RunWarmWarpGet2(
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunWarmWarpGet2 = lambda \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Run warm-cache Warp GET"
@@ -84,6 +113,20 @@ counts="$(cache_report after-warm)"
 }
 
 PreloadAlluxioDataset = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
+    PreloadAlluxioDataset2(
+        workDir = workDir,
+        resultDir = resultDir,
+        checksDir = checksDir,
+        serviceConnection = serviceConnection
+    )
+}
+
+PreloadAlluxioDataset2 = lambda \
+    workDir: str, \
+    resultDir: str, \
+    checksDir: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection
         "Preload all ${OBJECT_COUNT} objects into the Alluxio cache"

@@ -6,6 +6,18 @@ import lib.steps.azure
 # reach in-cluster services. For daemonset/pod health, pair with
 # ValidateWorkloadHealth(kind="daemonset", name="azure-cns", namespace="kube-system").
 ValidateAzureCNS = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+    ValidateAzureCNS2(
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateAzureCNS2 = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate azure-cns"
     script = """
 set +e

@@ -6,6 +6,18 @@ import lib.steps.azure
 # via kubectl exec against a temporary pod. For pod/controller health, pair with
 # ValidateWorkloadHealth(kind="deployment", name="konnectivity-agent", namespace="kube-system").
 ValidateKonnectivityAgent = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+    ValidateKonnectivityAgent2(
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateKonnectivityAgent2 = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate konnectivity-agent"
     script = """
 set +e

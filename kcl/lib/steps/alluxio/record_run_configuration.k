@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # RecordedNodePool is a pool written to configuration.json with its VM size's published network
@@ -114,6 +115,40 @@ POSIX_BENCHMARK = RecordedBenchmark {
 }
 
 RecordRunConfiguration = lambda serviceConnection: str, registryName: str, registrySubscription: str, alluxioImage: str, operatorImage: str, operatorChart: str, subscription: str, resourceGroup: str, cluster: str, location: str, storageAccount: str, workDir: str, resultDir: str, benchmark: RecordedBenchmark = WARP_BENCHMARK -> steps.Step {
+    RecordRunConfiguration2(
+        registryName = registryName,
+        registrySubscription = registrySubscription,
+        alluxioImage = alluxioImage,
+        operatorImage = operatorImage,
+        operatorChart = operatorChart,
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        cluster = cluster,
+        location = location,
+        storageAccount = storageAccount,
+        workDir = workDir,
+        resultDir = resultDir,
+        benchmark = benchmark,
+        serviceConnection = serviceConnection
+    )
+}
+
+RecordRunConfiguration2 = lambda \
+    registryName: str, \
+    registrySubscription: str, \
+    alluxioImage: str, \
+    operatorImage: str, \
+    operatorChart: str, \
+    subscription: str, \
+    resourceGroup: str, \
+    cluster: str, \
+    location: str, \
+    storageAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    benchmark: RecordedBenchmark = WARP_BENCHMARK, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     registryHost = registryName + ".azurecr.io/"
     assert benchmark.clientImage == "" or benchmark.clientImage.startswith(registryHost), "clientImage must be in ${registryHost}, got ${benchmark.clientImage}"
     assert benchmark.clientImage == "" or benchmark.clientImage.endswith(benchmark.clientVersion), "clientImage ${benchmark.clientImage} must carry clientVersion ${benchmark.clientVersion}"

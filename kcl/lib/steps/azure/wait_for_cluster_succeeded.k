@@ -1,6 +1,21 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 WaitForClusterSucceeded = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str -> steps.Step {
+    WaitForClusterSucceeded2(
+        cluster = cluster,
+        resourceGroup = resourceGroup,
+        subscription = subscription,
+        serviceConnection = serviceConnection
+    )
+}
+
+WaitForClusterSucceeded2 = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 while true; do
   STATE=$(az aks show \\

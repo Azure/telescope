@@ -1,9 +1,30 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # RunKperfBenchmark runs runkperf bench with the given subcommand and flow control settings.
 # Results are written to resultPath (default /tmp/tmp_results.json) for collection by CollectKperfResult.
 RunKperfBenchmark = lambda serviceConnection: str, benchmarkSubcmd: str, benchmarkSubcmdArgs: str, flowcontrol: str, kubeconfig: str, runnerImage: str, resultPath: str = "/tmp/tmp_results.json" -> steps.Step {
+    RunKperfBenchmark2(
+        benchmarkSubcmd = benchmarkSubcmd,
+        benchmarkSubcmdArgs = benchmarkSubcmdArgs,
+        flowcontrol = flowcontrol,
+        kubeconfig = kubeconfig,
+        runnerImage = runnerImage,
+        resultPath = resultPath,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunKperfBenchmark2 = lambda \
+    benchmarkSubcmd: str, \
+    benchmarkSubcmdArgs: str, \
+    flowcontrol: str, \
+    kubeconfig: str, \
+    runnerImage: str, \
+    resultPath: str = "/tmp/tmp_results.json", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection,
         "Run kperf benchmark (${benchmarkSubcmd}, flowcontrol=${flowcontrol})",
@@ -22,6 +43,22 @@ runkperf -v 3 bench \\
 # Tune initialDelaySeconds based on the known workload duration to minimise exposure
 # to network disruption while fetching results over a port-forward connection.
 FetchKperfRunnerGroupResult = lambda serviceConnection: str, displayName: str = "Fetch kperf runner group result", resultPath: str = "", initialDelaySeconds: int = 0, timeoutInMinutes: int = 15 -> steps.Step {
+    FetchKperfRunnerGroupResult2(
+        displayName = displayName,
+        resultPath = resultPath,
+        initialDelaySeconds = initialDelaySeconds,
+        timeoutInMinutes = timeoutInMinutes,
+        serviceConnection = serviceConnection
+    )
+}
+
+FetchKperfRunnerGroupResult2 = lambda \
+    displayName: str = "Fetch kperf runner group result", \
+    resultPath: str = "", \
+    initialDelaySeconds: int = 0, \
+    timeoutInMinutes: int = 15, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     assert initialDelaySeconds >= 0, "initialDelaySeconds must be non-negative"
     azure.AzCli(
         serviceConnection,
@@ -47,6 +84,24 @@ done
 # RunKperfRunnerGroup runs `kperf rg run` with the specified runner image, runner
 # group manifest, optional flow control setting, and optional affinity selector.
 RunKperfRunnerGroup = lambda serviceConnection: str, runnerImage: str, runnerGroup: str, flowcontrol: str = "", affinity: str = "", displayName: str = "Run kperf runner group" -> steps.Step {
+    RunKperfRunnerGroup2(
+        runnerImage = runnerImage,
+        runnerGroup = runnerGroup,
+        flowcontrol = flowcontrol,
+        affinity = affinity,
+        displayName = displayName,
+        serviceConnection = serviceConnection
+    )
+}
+
+RunKperfRunnerGroup2 = lambda \
+    runnerImage: str, \
+    runnerGroup: str, \
+    flowcontrol: str = "", \
+    affinity: str = "", \
+    displayName: str = "Run kperf runner group", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(
         serviceConnection,
         displayName,

@@ -1,6 +1,23 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 WaitForNodePoolSucceeded = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, poolName: str -> steps.Step {
+    WaitForNodePoolSucceeded2(
+        cluster = cluster,
+        resourceGroup = resourceGroup,
+        subscription = subscription,
+        poolName = poolName,
+        serviceConnection = serviceConnection
+    )
+}
+
+WaitForNodePoolSucceeded2 = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    poolName: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 while true; do
   STATE=$(az aks nodepool show \\
@@ -32,6 +49,24 @@ done
 # provisioningState=Succeeded (e.g. via WaitForNodePoolSucceeded) and run
 # GetCredentials so kubectl is configured.
 WaitForPoolNodesReady = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, pool: NodePool, readyThreshold: float = 1.0 -> steps.Step {
+    WaitForPoolNodesReady2(
+        cluster = cluster,
+        resourceGroup = resourceGroup,
+        subscription = subscription,
+        pool = pool,
+        readyThreshold = readyThreshold,
+        serviceConnection = serviceConnection
+    )
+}
+
+WaitForPoolNodesReady2 = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    pool: NodePool, \
+    readyThreshold: float = 1.0, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     assert readyThreshold > 0.0 and readyThreshold <= 1.0, "readyThreshold must be in (0.0, 1.0]"
     requiredReady = int(pool.count * readyThreshold + 0.5)
     script = """

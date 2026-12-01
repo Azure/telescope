@@ -9,6 +9,18 @@ import lib.steps.azure
 # actually runs (e.g. daemonset kube-system/kube-proxy, or the cilium daemonset
 # on kube-proxy-replacement clusters).
 ValidateClusterIPService = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+    ValidateClusterIPService2(
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateClusterIPService2 = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate ClusterIP service routing"
     script = """
 fail() { echo "FAILED CLUSTERIP CHECK: $*"; exit 1; }

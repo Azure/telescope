@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # ValidateWorkloadHealth validates that a Kubernetes controller workload
@@ -21,6 +22,26 @@ ValidateWorkloadHealth = lambda \
     errorPatterns: str = "panic|fatal", \
     displayName: str = "", \
     continueOnError: bool = True \
+    -> steps.Step {
+    ValidateWorkloadHealth2(
+        kind = kind,
+        name = name,
+        namespace = namespace,
+        errorPatterns = errorPatterns,
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateWorkloadHealth2 = lambda \
+    kind: "deployment" | "statefulset" | "daemonset" | "*", \
+    name: str = "", \
+    namespace: str = "default", \
+    errorPatterns: str = "panic|fatal", \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert (kind == "*" and name == "") or (kind != "*" and name != ""), \
         "name must be empty when kind=='*' and non-empty otherwise (got kind='${kind}', name='${name}')"

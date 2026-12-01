@@ -1,9 +1,34 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # CollectKperfResult collects cloud info via az aks show, checks error rate,
 # and writes the formatted result to outputPath for upload.
 CollectKperfResult = lambda serviceConnection: str, subscription: str, resourceGroup: str, cluster: str, benchmarkSubcmdArgs: str, flowcontrol: str, errorRateThreshold: float = 0.1, inputPath: str = "/tmp/tmp_results.json", outputPath: str = "/tmp/run-result.json" -> steps.Step {
+    CollectKperfResult2(
+        subscription = subscription,
+        resourceGroup = resourceGroup,
+        cluster = cluster,
+        benchmarkSubcmdArgs = benchmarkSubcmdArgs,
+        flowcontrol = flowcontrol,
+        errorRateThreshold = errorRateThreshold,
+        inputPath = inputPath,
+        outputPath = outputPath,
+        serviceConnection = serviceConnection
+    )
+}
+
+CollectKperfResult2 = lambda \
+    subscription: str, \
+    resourceGroup: str, \
+    cluster: str, \
+    benchmarkSubcmdArgs: str, \
+    flowcontrol: str, \
+    errorRateThreshold: float = 0.1, \
+    inputPath: str = "/tmp/tmp_results.json", \
+    outputPath: str = "/tmp/run-result.json", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     azure.AzCli(serviceConnection, "Collect kperf benchmark result", """
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 

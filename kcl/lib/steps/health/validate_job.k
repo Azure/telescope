@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # ValidateJobRunning validates that a Kubernetes Job is currently running:
@@ -11,6 +12,22 @@ ValidateJobRunning = lambda \
     namespace: str = "default", \
     displayName: str = "", \
     continueOnError: bool = True \
+    -> steps.Step {
+    ValidateJobRunning2(
+        name = name,
+        namespace = namespace,
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateJobRunning2 = lambda \
+    name: str, \
+    namespace: str = "default", \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert name != "", "name must be non-empty"
     title = displayName if displayName else "Validate job/${name} running"
@@ -57,6 +74,22 @@ ValidateJobCompleted = lambda \
     namespace: str = "default", \
     displayName: str = "", \
     continueOnError: bool = True \
+    -> steps.Step {
+    ValidateJobCompleted2(
+        name = name,
+        namespace = namespace,
+        displayName = displayName,
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
+    )
+}
+
+ValidateJobCompleted2 = lambda \
+    name: str, \
+    namespace: str = "default", \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert name != "", "name must be non-empty"
     title = displayName if displayName else "Validate job/${name} completed"

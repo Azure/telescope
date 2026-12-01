@@ -4,7 +4,14 @@ import lib.steps.azure
 
 KWOK_SCRIPT = "kwok/kwok.py"
 
-_runKwok = lambda serviceConnection: str, action: str, displayName: str, nodeCount: int, extraArgs: str = "", continueOnError: bool = Undefined -> steps.Step {
+_runKwok = lambda \
+    action: str, \
+    displayName: str, \
+    nodeCount: int, \
+    extraArgs: str = "", \
+    continueOnError: bool = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 export PYTHONPATH=$PYTHONPATH:$(pwd)
 python3 ${KWOK_SCRIPT} \
@@ -23,30 +30,44 @@ python3 ${KWOK_SCRIPT} \
 # transient errors via continueOnError), and one to validate them strictly so
 # that a real validation failure always fails the pipeline.
 CreateKwokNodes = lambda serviceConnection: str, nodeCount: int, continueOnError: bool = Undefined, params: {str:str} = {} -> [steps.Step] {
+    CreateKwokNodes2(
+        nodeCount = nodeCount,
+        continueOnError = continueOnError,
+        params = params,
+        serviceConnection = serviceConnection
+    )
+}
+
+CreateKwokNodes2 = lambda \
+    nodeCount: int, \
+    continueOnError: bool = Undefined, \
+    params: {str:str} = {}, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> [steps.Step] {
     extraArgs = " ".join(["--${k} ${v}" for k, v in params])
     assert "node-count" not in params, "node-count should be passed as a separate argument, not in params"
     [
         _runKwok(
-            serviceConnection,
             "create",
             "Create KWOK Nodes",
             nodeCount,
             extraArgs,
-            continueOnError),
+            continueOnError,
+            serviceConnection),
         _runKwok(
-            serviceConnection,
             "validate",
             "Validate KWOK Nodes",
             nodeCount,
-            extraArgs),
+            extraArgs,
+            serviceConnection = serviceConnection),
     ]
 }
 
 DeleteKwokNodes = lambda nodeCount: int, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
     _runKwok(
-        serviceConnection,
         "tear_down",
         "Delete KWOK Nodes and controllers",
-        nodeCount
+        nodeCount,
+        serviceConnection = serviceConnection
     )
 }
