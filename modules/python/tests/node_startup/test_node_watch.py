@@ -2,9 +2,10 @@
 import threading
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from unittest import mock
 
-from node_startup.node_watch import new_node_transitions, watch_node_transitions
+from node_startup.node_watch import NodeTransitionRecorder, new_node_transitions, watch_node_transitions
 from tests.node_startup import scenarios
 from tests.node_startup.fake_kubernetes import FakeCoreV1Api, FakeWatch, to_model
 from tests.node_startup.golden import V1_GOLDEN
@@ -82,6 +83,23 @@ class NodeWatchTest(unittest.TestCase):
         stop_event = threading.Event()
         stop_event.set()
         self.assertEqual(run_watch(scenarios.WATCH_SCENARIOS["managed_cilium"], stop_event=stop_event), {})
+
+    def test_failed_csinode_initialization_is_not_ready(self):
+        recorder = NodeTransitionRecorder(scenarios.NODE, cni_blocking_taint=None)
+        messages = [
+            # Kubelet's first CSINode update ran before the Node existed.
+            "[container runtime network not ready: NetworkReady=false reason:NetworkPluginNotReady "
+            "message:Network plugin returns error: cni plugin not initialized, failed to initialize CSINode: "
+            "error updating CSINode annotation: timed out waiting for the condition; caused by: nodes "
+            "\"aks-userpool-20406771-vmss000001\" not found]",
+            "container runtime network not ready: NetworkReady=false reason:NetworkPluginNotReady "
+            "message:Network plugin returns error: cni plugin not initialized",
+        ]
+        for second, message in enumerate(messages):
+            recorder.record_initialization_milestones(
+                SimpleNamespace(status="False", message=message), scenarios.clock(100 + second))
+        self.assertEqual(recorder.transitions["csinode_ready_at"], "2026-10-02T10:01:41.000000Z")
+        self.assertIsNone(recorder.transitions["cni_conflist_placed_at"])
 
     def test_new_node_transitions_are_empty(self):
         transitions = new_node_transitions()
