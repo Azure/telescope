@@ -168,11 +168,8 @@ az k8s-extension update \\
                 steps.Bash {
                     displayName = "Install Python dependencies"
                     bash = """
-# Into the job's temporary directory, which the agent empties after the job, so
-# the Python packages of the agent itself stay as they are.
 python3 -m pip install \\
     --disable-pip-version-check \\
-    --target "$(Agent.TempDirectory)/python-deps" \\
     --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
 """
                 }
@@ -181,9 +178,8 @@ python3 -m pip install \\
                     const.DEFAULT_SERVICE_CONNECTION,
                     "Provision Elastic SAN volumes",
                     """
-PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
+python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
-    --volume-total "$(VOLUME_TOTAL)" \\
     --volume-target-total ${TARGET_TOTAL} \\
     --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
 """)

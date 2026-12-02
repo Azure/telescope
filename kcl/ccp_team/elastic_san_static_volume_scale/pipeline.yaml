@@ -298,11 +298,8 @@ jobs:
         echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
     displayName: Read scale state
   - bash: |
-      # Into the job's temporary directory, which the agent empties after the job, so
-      # the Python packages of the agent itself stay as they are.
       python3 -m pip install \
           --disable-pip-version-check \
-          --target "$(Agent.TempDirectory)/python-deps" \
           --requirement "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/requirements.txt"
     displayName: Install Python dependencies
   - bash: |
@@ -318,9 +315,8 @@ jobs:
       scriptLocation: inlineScript
       inlineScript: |
         set -exo pipefail
-        PYTHONPATH="$(Agent.TempDirectory)/python-deps" python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \
+        python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \
             --cluster-id "$(CLUSTER_ID)" \
-            --volume-total "$(VOLUME_TOTAL)" \
             --volume-target-total 1500 \
             --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
     displayName: Provision Elastic SAN volumes

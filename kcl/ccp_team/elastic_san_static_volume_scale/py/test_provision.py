@@ -1,11 +1,20 @@
 import asyncio
 import json
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
-import arm_client
+from azure.core.credentials import AccessToken
+from azure.core.pipeline.transport import AsyncHttpTransport
+
+# azure-core has no public response class that can be built without a real
+# HTTP library.
+from azure.core.rest._http_response_impl_async import AsyncHttpResponseImpl
+
 import provision
 
 
@@ -20,9 +29,9 @@ CLUSTER = {
         "nodeResourceGroup": "MC_rg",
         # Two pools share a subnet; one is on an AKS-managed network.
         "agentPoolProfiles": [
-            {"vnetSubnetID": "/subnets/nodes"},
-            {"vnetSubnetID": "/subnets/nodes"},
-            {},
+            {"name": "a", "vnetSubnetID": "/subnets/nodes"},
+            {"name": "b", "vnetSubnetID": "/subnets/nodes"},
+            {"name": "c"},
         ],
     },
 }
@@ -31,6 +40,8 @@ SAN_ID = (
     "/subscriptions/sub-1/resourceGroups/MC_rg"
     "/providers/Microsoft.ElasticSan/elasticSans/tel-esan-ba7816bf-00"
 )
+# The SDK spells "volumegroups" in lower case in its request paths.
+GROUP_ID = f"{SAN_ID}/volumegroups/vg-000"
 
 
 class CountingLimiter:
@@ -43,155 +54,144 @@ class CountingLimiter:
         self.slots += 1
 
 
-class FakeArmClient(arm_client.ArmClient):
-    """ArmClient whose HTTP round trip is served from a dict of resources.
+class FakeCredential:
+    async def get_token(self, *_, **__):
+        return AccessToken("token", int(time.time()) + 3_600)
 
-    Only `_send_request_once`, the HTTP session and the two limiters are
-    replaced, so retries and paging run for real, and each limiter counts the
-    slots taken from it. A PUT stores the resource as Succeeded unless its ID
-    is in `fail_once` (that one PUT stores it as Failed) or `fail_always`.
-    Statuses queued in `statuses` are returned first, one per call, with no
-    body.
+
+class FakeResponse(AsyncHttpResponseImpl):
+    def __init__(self, request, status, body):
+        super().__init__(
+            request=request,
+            internal_response=None,
+            status_code=status,
+            reason="",
+            content_type="application/json",
+            headers={},
+            stream_download_generator=None,
+        )
+        self._content = json.dumps(body).encode()
+
+    async def close(self):
+        pass
+
+
+class FakeArm(AsyncHttpTransport):
+    """Azure Resource Manager in memory, as the transport of the SDK clients.
+
+    Only the HTTP round trip is replaced, so the SDK's retries, paging and
+    models and provision's RateLimitPolicy run for real. A PUT stores the
+    resource as Succeeded unless its path is in `fail_once` (that one PUT
+    stores it as Failed) or `fail_always`. A path in `throttle_once` gets one
+    429 first. A List returns `page_size` resources per page.
     """
 
     def __init__(self):
-        super().__init__(CountingLimiter(), CountingLimiter())
         self.resources = {}
         self.fail_once = set()
         self.fail_always = set()
-        self.statuses = []
+        self.throttle_once = set()
+        self.page_size = 1_000
         self.calls = []
 
-    async def __aenter__(self):
-        return self
+    async def open(self):
+        pass
+
+    async def close(self):
+        pass
 
     async def __aexit__(self, *_):
         pass
 
-    async def _send_request_once(self, method, url, payload):
-        resource_id = url.removeprefix(arm_client.ARM_ENDPOINT).split("?")[0]
-        self.calls.append((method, resource_id))
-        if self.statuses:
-            status, headers = self.statuses.pop(0)
-            return status, headers, ""
-        if method == "PUT":
+    async def send(self, request, **_):
+        url = urlsplit(request.url)
+        self.calls.append((request.method, url.path))
+        if url.path in self.throttle_once:
+            self.throttle_once.remove(url.path)
+            return FakeResponse(request, 429, {})
+        return FakeResponse(request, *self.respond(request, url))
+
+    def respond(self, request, url):
+        """The status and JSON body of the response."""
+        if request.method == "PUT":
+            payload = json.loads(request.content)
             state = "Succeeded"
-            if resource_id in self.fail_always:
+            if url.path in self.fail_always:
                 state = "Failed"
-            if resource_id in self.fail_once:
-                self.fail_once.remove(resource_id)
+            if url.path in self.fail_once:
+                self.fail_once.remove(url.path)
                 state = "Failed"
             properties = {**payload["properties"], "provisioningState": state}
-            if "/volumes/" in resource_id:
+            if "/volumes/" in url.path:
                 properties["storageTarget"] = {
-                    "targetIqn": f"iqn.fake:{resource_id.rsplit('/', 1)[1]}",
+                    "targetIqn": f"iqn.fake:{url.path.rsplit('/', 1)[1]}",
                     "targetPortalHostname": "fake.portal",
                     "targetPortalPort": 3260,
                 }
-            self.resources[resource_id] = {
+            self.resources[url.path] = {
                 **payload,
-                "id": resource_id,
-                "name": resource_id.rsplit("/", 1)[1],
+                "id": url.path,
+                "name": url.path.rsplit("/", 1)[1],
                 "properties": properties,
             }
-            return 201, {}, json.dumps(self.resources[resource_id])
-        if method == "DELETE":
-            del self.resources[resource_id]
-            return 200, {}, ""
-        if resource_id.endswith("/volumes"):
+            return 201, self.resources[url.path]
+        if request.method == "DELETE":
+            del self.resources[url.path]
+            return 200, {}
+        if url.path.endswith("/volumes"):
             children = [
                 resource
-                for child_id, resource in self.resources.items()
-                if child_id.startswith(resource_id + "/")
+                for child_path, resource in self.resources.items()
+                if child_path.startswith(url.path + "/")
             ]
-            return 200, {}, json.dumps({"value": children})
-        if resource_id not in self.resources:
-            return 404, {}, "not found"
-        return 200, {}, json.dumps(self.resources[resource_id])
+            skip = int(parse_qs(url.query).get("skip", ["0"])[0])
+            page = {"value": children[skip : skip + self.page_size]}
+            if skip + self.page_size < len(children):
+                page["nextLink"] = (
+                    f"https://management.azure.com{url.path}"
+                    f"?skip={skip + self.page_size}"
+                )
+            return 200, page
+        if url.path not in self.resources:
+            return 404, {}
+        return 200, self.resources[url.path]
 
     def count(self, method, fragment):
         return sum(
-            called == method and fragment in resource_id
-            for called, resource_id in self.calls
+            called == method and fragment in path for called, path in self.calls
         )
-
-
-class RequestTest(unittest.TestCase):
-    def setUp(self):
-        self.client = FakeArmClient()
-        self.slept = []
-
-        async def record_sleep(seconds):
-            self.slept.append(seconds)
-
-        patcher = mock.patch.object(arm_client.asyncio, "sleep", record_sleep)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_throttled_write_honors_retry_after_and_is_rate_limited_again(self):
-        self.client.statuses = [(429, {"retry-after": "7"})]
-        result = asyncio.run(
-            self.client.request("PUT", "/sans/a", {"properties": {"sizeGiB": 1}})
-        )
-        self.assertEqual(result["properties"]["provisioningState"], "Succeeded")
-        self.assertEqual(self.slept, [7.0])
-        self.assertEqual(self.client.write_limiter.slots, 2)
-
-    def test_retry_after_milliseconds_header(self):
-        self.client.statuses = [(503, {"x-ms-retry-after-ms": "250"})]
-        self.client.resources["/sans/a"] = {"name": "a"}
-        asyncio.run(self.client.request("GET", "/sans/a"))
-        self.assertEqual(self.slept, [0.25])
-
-    def test_not_found_is_raised_without_retrying(self):
-        with self.assertRaises(arm_client.ArmError) as raised:
-            asyncio.run(self.client.request("GET", "/sans/missing"))
-        self.assertEqual(raised.exception.status, 404)
-        self.assertEqual(self.client.calls, [("GET", "/sans/missing")])
-
-    def test_write_gives_up_after_eight_attempts(self):
-        self.client.statuses = [(429, {"retry-after": "1"})] * 8
-        with self.assertRaises(arm_client.ArmError) as raised:
-            asyncio.run(self.client.request("DELETE", "/sans/a"))
-        self.assertEqual(raised.exception.status, 429)
-        self.assertEqual(len(self.client.calls), 8)
-
-    def test_reads_do_not_use_the_write_limiter(self):
-        self.client.resources["/sans/a"] = {"name": "a"}
-        asyncio.run(self.client.request("GET", "/sans/a"))
-        self.assertEqual(self.client.write_limiter.slots, 0)
-
-    def test_list_takes_one_list_slot_per_page(self):
-        self.client.resources["/sans/a/volumes/v0"] = {"name": "v0"}
-        items = asyncio.run(self.client.list_all("/sans/a/volumes"))
-        self.assertEqual(items, [{"name": "v0"}])
-        self.assertEqual(self.client.list_limiter.slots, 1)
-
-    def test_throttled_list_is_rate_limited_again(self):
-        self.client.statuses = [(429, {"retry-after": "7"})]
-        asyncio.run(self.client.list_all("/sans/a/volumes"))
-        self.assertEqual(self.slept, [7.0])
-        self.assertEqual(self.client.list_limiter.slots, 2)
 
 
 class ProvisionTest(unittest.TestCase):
     def setUp(self):
-        self.arm = FakeArmClient()
+        self.arm = FakeArm()
         self.arm.resources[CLUSTER_ID] = CLUSTER
+        self.rate_limit_policy = provision.RateLimitPolicy(
+            CountingLimiter(), CountingLimiter()
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.volumes_file = Path(directory.name) / "volumes.tsv"
 
     def provision(self, volume_total, volume_target_total):
+        """`volume_total` is what kubectl prints for the ConfigMap's volumeTotal."""
         arguments = provision.parse_arguments(
             [
                 f"--cluster-id={CLUSTER_ID}",
-                f"--volume-total={volume_total}",
                 f"--volume-target-total={volume_target_total}",
                 f"--volumes-file={self.volumes_file}",
             ]
         )
-        asyncio.run(provision.provision(self.arm, arguments))
+        kubectl = subprocess.CompletedProcess([], 0, stdout=str(volume_total))
+        with mock.patch("subprocess.run", return_value=kubectl):
+            asyncio.run(
+                provision.provision(
+                    arguments,
+                    FakeCredential(),
+                    self.rate_limit_policy,
+                    transport=self.arm,
+                )
+            )
 
     def parents(self):
         return sorted(
@@ -210,7 +210,7 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(self.arm.count("DELETE", "/volumes/"), 0)
         self.assertEqual(
             self.parents(),
-            [SAN_ID, f"{SAN_ID}/volumeGroups/vg-000", f"{SAN_ID}/volumeGroups/vg-001"],
+            [SAN_ID, GROUP_ID, f"{SAN_ID}/volumegroups/vg-001"],
         )
         san = self.arm.resources[SAN_ID]
         self.assertEqual(san["location"], "eastus2")
@@ -218,9 +218,7 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(san["properties"]["baseSizeTiB"], 3)
         self.assertEqual(san["properties"]["extendedCapacitySizeTiB"], 17)
         self.assertEqual(
-            self.arm.resources[f"{SAN_ID}/volumeGroups/vg-001"]["properties"][
-                "networkAcls"
-            ],
+            self.arm.resources[GROUP_ID]["properties"]["networkAcls"],
             {"virtualNetworkRules": [{"id": "/subnets/nodes", "action": "Allow"}]},
         )
         lines = self.volume_lines()
@@ -233,6 +231,14 @@ class ProvisionTest(unittest.TestCase):
             "\tiqn.fake:vol-0049\tfake.portal:3260",
         )
 
+    def test_cluster_without_the_configmap_starts_at_index_zero(self):
+        # kubectl --ignore-not-found prints nothing for a missing ConfigMap.
+        self.provision("", 100)
+
+        lines = self.volume_lines()
+        self.assertEqual(len(lines), 100)
+        self.assertEqual(lines[0].split("\t")[0], "0")
+
     def test_growing_adds_only_the_new_range(self):
         self.provision(0, 150)
         self.arm.calls.clear()
@@ -240,7 +246,7 @@ class ProvisionTest(unittest.TestCase):
         self.provision(150, 250)
 
         self.assertEqual(self.arm.count("PUT", "/volumes/"), 100)
-        self.assertEqual(self.arm.count("PUT", "/volumeGroups/vg-001"), 50)
+        self.assertEqual(self.arm.count("PUT", "/volumegroups/vg-001"), 50)
         # The cluster, one SAN, three volume groups, 250 volumes.
         self.assertEqual(len(self.arm.resources), 1 + 1 + 3 + 250)
         self.assertEqual(len(self.volume_lines()), 100)
@@ -255,9 +261,9 @@ class ProvisionTest(unittest.TestCase):
             self.parents(),
             [
                 SAN_ID,
-                f"{SAN_ID}/volumeGroups/vg-199",
+                f"{SAN_ID}/volumegroups/vg-199",
                 next_san_id,
-                f"{next_san_id}/volumeGroups/vg-000",
+                f"{next_san_id}/volumegroups/vg-000",
             ],
         )
         self.assertEqual(
@@ -282,7 +288,7 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(len(self.volume_lines()), 150)
 
     def test_failed_volume_is_deleted_and_created_again(self):
-        failed = f"{SAN_ID}/volumeGroups/vg-000/volumes/vol-0007"
+        failed = f"{GROUP_ID}/volumes/vol-0007"
         self.arm.fail_once.add(failed)
 
         self.provision(0, 100)
@@ -294,7 +300,7 @@ class ProvisionTest(unittest.TestCase):
         )
 
     def test_volume_that_never_succeeds_fails_the_run(self):
-        self.arm.fail_always.add(f"{SAN_ID}/volumeGroups/vg-000/volumes/vol-0007")
+        self.arm.fail_always.add(f"{GROUP_ID}/volumes/vol-0007")
 
         with self.assertRaisesRegex(
             RuntimeError, "failed to repair 1 volumes after 5 rounds"
@@ -316,7 +322,7 @@ class ProvisionTest(unittest.TestCase):
             "properties": {
                 "resourceUID": "abc",
                 "nodeResourceGroup": "MC_rg",
-                "agentPoolProfiles": [{}],
+                "agentPoolProfiles": [{"name": "a"}],
             },
         }
 
@@ -324,6 +330,41 @@ class ProvisionTest(unittest.TestCase):
             self.provision(0, 100)
 
         self.assertEqual(self.arm.calls, [("GET", CLUSTER_ID)])
+
+    def test_writes_take_write_slots_and_lists_take_list_slots(self):
+        self.provision(0, 100)
+
+        # The SAN, the volume group and the volumes; none for the GETs.
+        self.assertEqual(self.rate_limit_policy.write_limiter.slots, 1 + 1 + 100)
+        self.assertEqual(
+            self.rate_limit_policy.list_limiter.slots,
+            self.arm.count("GET", f"{GROUP_ID}/volumes"),
+        )
+
+    def test_retry_of_a_throttled_write_takes_another_write_slot(self):
+        self.arm.throttle_once.add(f"{GROUP_ID}/volumes/vol-0007")
+
+        self.provision(0, 100)
+
+        self.assertEqual(self.arm.count("PUT", "/volumes/"), 101)
+        self.assertEqual(self.rate_limit_policy.write_limiter.slots, 1 + 1 + 101)
+
+    def test_retry_of_a_throttled_list_takes_another_list_slot(self):
+        self.arm.throttle_once.add(f"{GROUP_ID}/volumes")
+
+        self.provision(0, 100)
+
+        # Before the writes, the throttled attempt, and after the writes.
+        self.assertEqual(self.rate_limit_policy.list_limiter.slots, 3)
+
+    def test_every_page_of_a_list_takes_a_list_slot(self):
+        self.arm.page_size = 60
+
+        self.provision(0, 100)
+
+        # One page before the writes, when the group is empty, and two after.
+        self.assertEqual(self.rate_limit_policy.list_limiter.slots, 3)
+        self.assertEqual(len(self.volume_lines()), 100)
 
     def test_target_already_reached_writes_an_empty_volumes_file(self):
         self.provision(150, 150)

@@ -34,10 +34,9 @@ SAN volume in place.
 | [pipeline.k](./pipeline.k) | Pipeline definition: parameters, jobs, and the Bash script of every `az` and `kubectl` step |
 | [job_steps.k](./job_steps.k) | Shared by the jobs: resolve the cluster, read the scale state, record the scale state, apply manifest files |
 | [manifests/](./manifests) | `envsubst` templates for the PV/PVC pair and the Deployment of one volume |
-| [py/provision.py](./py/provision.py) | Decides which SANs, volume groups and volumes to create, and repairs the volumes that fail |
-| [py/arm_client.py](./py/arm_client.py) | ARM client: rate limiters and retries |
-| [py/test_provision.py](./py/test_provision.py) | Tests for both Python files against an in-memory ARM |
-| [py/requirements.txt](./py/requirements.txt) | Python dependencies of the two files |
+| [py/provision.py](./py/provision.py) | Creates the SANs, volume groups and volumes with the Azure SDK under the rate limits, and repairs the volumes that fail |
+| [py/test_provision.py](./py/test_provision.py) | Tests for provision.py against an in-memory ARM |
+| [py/requirements.txt](./py/requirements.txt) | Python dependencies of provision.py |
 
 Only the volume creation is Python: it sends tens of thousands of concurrent ARM calls that
 have to be retried and kept under two throttles. Everything else is Bash.
@@ -122,17 +121,18 @@ is used as it is; its settings are not compared with what the pipeline would cre
 
 ## ARM rate limits
 
-Every ARM write and List call waits for a slot of a
-[pyrate-limiter](https://github.com/vutran1710/PyrateLimiter) `Limiter` in
-[arm_client.py](./py/arm_client.py):
+[provision.py](./py/provision.py) calls ARM through the Azure SDK
+(`azure-mgmt-elasticsan`). Its `RateLimitPolicy`, a per-retry policy of the SDK client, makes
+every Elastic SAN write and List call wait for a slot of a
+[pyrate-limiter](https://github.com/vutran1710/PyrateLimiter) `Limiter`:
 
 | Rates | Pacing | Azure limit it stays under |
 |---|---|---|
 | `WRITE_RATES` | 3,000 per 3,610 s, and 10 per second | about 3,600 writes per hour per subscription |
 | `LIST_RATES` | 90 per 300 s | about 100 List calls per 5 minutes |
 
-Throttled or failed calls are retried, honoring `Retry-After`; each retry of a write or a List
-takes a new limiter slot. At 3,000 writes per hour, 1,500 volumes take about half an hour and
+The SDK retries throttled or failed calls, honoring `Retry-After`; each retry of a write or a
+List takes a new limiter slot. At 3,000 writes per hour, 1,500 volumes take about half an hour and
 40,000 would take about 14 hours.
 
 ## Queue parameters
@@ -149,20 +149,21 @@ The job first gets cluster credentials and converts the kubeconfig with `kubelog
 logs in to a Microsoft Entra ID cluster as the pipeline's service connection. It then handles only
 the new index range:
 
-1. **Read scale state** reads the ConfigMap and passes the totals to the later steps as job
+1. **Read scale state** reads the ConfigMap and passes the totals to the Bash steps as job
    variables.
 2. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
-   1. creates the SANs and volume groups of the range that do not exist yet;
-   2. lists the volumes of those volume groups to see what already exists;
-   3. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them to
+   1. reads `volumeTotal` from the ConfigMap with `kubectl`, as the first index of the range;
+   2. creates the SANs and volume groups of the range that do not exist yet;
+   3. lists the volumes of those volume groups to see what already exists;
+   4. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them to
       settle;
-   4. writes one line per volume (names and iSCSI target) to a file for the next step.
+   5. writes one line per volume (names and iSCSI target) to a file for the next step.
 3. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
    a time, and waits up to an hour for every new PVC to be Bound.
 4. **Record scale state** advances `volumeTotal`.
 
 If volumes are still not Succeeded after the five rounds, the step fails and logs one
-`[unfinished] <volume ID> state=<state>` line per volume.
+`[unfinished] <resource group>/<SAN>/<volume group>/<volume> state=<state>` line per volume.
 
 The job log has `PROVISION_START_TIME`, `BIND_START_TIME` (also the time provisioning ended)
 and `BIND_END_TIME`; the attach job has `ATTACH_START_TIME` and `ATTACH_END_TIME`.

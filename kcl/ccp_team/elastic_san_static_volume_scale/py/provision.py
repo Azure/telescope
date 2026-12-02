@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Create the Elastic SAN volumes for one range of volume indexes.
 
-For the index range [--volume-total, --volume-target-total) this creates the
-SANs and volume groups that do not exist yet in the cluster's node resource
-group, open to the cluster's node subnets, drives every volume to Succeeded
-(deleting and recreating the ones ARM failed), and writes one line per volume
-to --volumes-file for the pipeline's bind step. Volumes that already exist are
+The range is [volumeTotal, --volume-target-total), where volumeTotal is read
+from the cluster's scale-state ConfigMap. For it this creates the SANs and
+volume groups that do not exist yet in the cluster's node resource group, open
+to the cluster's node subnets, drives every volume to Succeeded (deleting and
+recreating the ones ARM failed), and writes one line per volume to
+--volumes-file for the pipeline's bind step. Volumes that already exist are
 left alone, so a failed run can be queued again with the same target.
 
 The rest of this pipeline is Bash in pipeline.k. This part is Python because
 tens of thousands of ARM calls have to run concurrently, be retried, and stay
 under the subscription's write and List throttles, which SANs, volume groups
-and volumes all share. arm_client.py does the retrying and the pacing; this
-file decides what to create.
+and volumes all share. The Azure SDK sends and retries the calls, and
+RateLimitPolicy paces them.
 """
 
 from __future__ import annotations
@@ -21,18 +22,41 @@ import argparse
 import asyncio
 import hashlib
 import math
+import subprocess
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Awaitable, Callable
 
-import aiohttp
+from azure.core.credentials_async import AsyncTokenCredential
+from azure.core.exceptions import AzureError, ResourceNotFoundError
+from azure.core.pipeline import PipelineRequest, PipelineResponse
+from azure.core.pipeline.policies import AsyncHTTPPolicy
+from azure.identity.aio import AzureCliCredential
+from azure.mgmt.containerservice.aio import ContainerServiceClient
+from azure.mgmt.elasticsan import models
+from azure.mgmt.elasticsan.aio import ElasticSanMgmtClient
+from azure.mgmt.elasticsan.aio.operations import (
+    ElasticSansOperations,
+    VolumeGroupsOperations,
+)
+from pyrate_limiter import Duration, Limiter, Rate
 
-from arm_client import ARM_ENDPOINT, ArmClient, ArmError
 
-
-AKS_API_VERSION = "2024-09-01"
+# Microsoft.ElasticSan throttles writes per subscription at roughly 3,600 per
+# hour plus a short burst window. Stay under both: 3,000 per hour (the extra
+# 10 s keeps the oldest write safely outside the service's own hour) and 10 per
+# second.
+WRITE_RATES = [Rate(10, Duration.SECOND), Rate(3_000, 3_610 * Duration.SECOND)]
+# List calls have their own bucket (List_ObservationWindow_00:05:00), measured
+# at about 100 per 5 minutes.
+LIST_RATES = [Rate(90, 300 * Duration.SECOND)]
+# How often the SDK retries a throttled or failed call. Untuned. Its default
+# stops after 3 error responses; a List that runs out fails the whole run, so
+# it gets 10: when ARM names no Retry-After, that is 7 minutes of backoff, more
+# than one 5-minute List window.
+RETRIES = 10
 
 # Every SAN is created in this zone. Which zone is arbitrary: nodes in any zone
 # of the region reach a SAN over the network.
@@ -72,10 +96,55 @@ SUCCEEDED = "Succeeded"
 FAILED = "Failed"
 
 
+class RateLimitPolicy(AsyncHTTPPolicy):
+    """Makes every Elastic SAN write and List call wait for a limiter slot.
+
+    The client runs it once per attempt, so a retry waits for a new slot and
+    callers send as many requests concurrently as they like.
+    """
+
+    def __init__(self, write_limiter: Limiter, list_limiter: Limiter):
+        self.write_limiter = write_limiter
+        self.list_limiter = list_limiter
+
+    async def send(self, request: PipelineRequest) -> PipelineResponse:
+        if request.http_request.method in ("PUT", "DELETE"):
+            await self.write_limiter.try_acquire_async()
+        # The volumes of a volume group, the only List this file sends. Every
+        # page of it has this path.
+        elif request.http_request.url.split("?")[0].endswith("/volumes"):
+            await self.list_limiter.try_acquire_async()
+        return await self.next.send(request)
+
+
+def read_volume_total() -> int:
+    """How many volumes earlier runs provisioned: the first index of this run.
+
+    The pipeline's Record scale state step writes it to a ConfigMap after
+    every new PVC is Bound. kubectl reads it from its current context, which
+    the pipeline's earlier steps point at the cluster.
+    """
+    result = subprocess.run(
+        [
+            "kubectl",
+            "get",
+            "configmap",
+            "telescope-esan-static-scale",
+            "--namespace=kube-system",
+            "--ignore-not-found",
+            "--output=jsonpath={.data.volumeTotal}",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    # No ConfigMap yet means nothing was provisioned here.
+    return int(result.stdout or 0)
+
+
 @dataclass
 class Cluster:
     uid: str
-    subscription_id: str
     node_resource_group: str
     location: str
     # The node pools' subnets, the only ones the volume groups admit. Never
@@ -83,16 +152,15 @@ class Cluster:
     subnet_ids: list[str]
 
 
-async def read_cluster(client: ArmClient, cluster_id: str) -> Cluster:
-    cluster = await client.request(
-        "GET", f"{ARM_ENDPOINT}{cluster_id}?api-version={AKS_API_VERSION}"
-    )
-    properties = cluster["properties"]
+async def read_cluster(
+    aks: ContainerServiceClient, resource_group: str, name: str
+) -> Cluster:
+    cluster = await aks.managed_clusters.get(resource_group, name)
     subnet_ids = sorted(
         {
-            pool["vnetSubnetID"]
-            for pool in properties["agentPoolProfiles"]
-            if pool.get("vnetSubnetID")
+            pool.vnet_subnet_id
+            for pool in cluster.properties.agent_pool_profiles
+            if pool.vnet_subnet_id
         }
     )
     if not subnet_ids:
@@ -100,15 +168,13 @@ async def read_cluster(client: ArmClient, cluster_id: str) -> Cluster:
         # managed virtual network gives none to name, so no Pod could ever
         # mount the volumes.
         raise ValueError(
-            f"{cluster_id} is on an AKS-managed virtual network; create the "
+            f"cluster {name} is on an AKS-managed virtual network; create the "
             "cluster with its own subnet (az aks create --vnet-subnet-id)"
         )
     return Cluster(
-        uid=properties["resourceUID"],
-        # /subscriptions/<subscription>/resourceGroups/...
-        subscription_id=cluster_id.split("/")[2],
-        node_resource_group=properties["nodeResourceGroup"],
-        location=cluster["location"],
+        uid=cluster.properties.resource_uid,
+        node_resource_group=cluster.properties.node_resource_group,
+        location=cluster.location,
         subnet_ids=subnet_ids,
     )
 
@@ -116,11 +182,11 @@ async def read_cluster(client: ArmClient, cluster_id: str) -> Cluster:
 @dataclass
 class Volume:
     index: int
+    resource_group: str
     san_index: int
     san_name: str
-    san_id: str
     state: str = UNKNOWN
-    storage_target: dict[str, Any] | None = None
+    storage_target: models.IscsiTargetInfo | None = None
 
     @property
     def group_index(self) -> int:
@@ -131,16 +197,17 @@ class Volume:
         return f"vg-{self.group_index:03d}"
 
     @property
-    def group_id(self) -> str:
-        return f"{self.san_id}/volumeGroups/{self.group_name}"
+    def group_path(self) -> tuple[str, str, str]:
+        """What the SDK's operations take to name the volume group."""
+        return (self.resource_group, self.san_name, self.group_name)
 
     @property
     def name(self) -> str:
         return f"vol-{self.index % VOLUMES_PER_GROUP:04d}"
 
     @property
-    def id(self) -> str:
-        return f"{self.group_id}/volumes/{self.name}"
+    def path(self) -> tuple[str, str, str, str]:
+        return (*self.group_path, self.name)
 
 
 def plan_volumes(
@@ -155,109 +222,113 @@ def plan_volumes(
     volumes = []
     for index in range(volume_total, volume_target_total):
         san_index = index // VOLUMES_PER_SAN
-        san_name = f"tel-esan-{cluster_digest}-{san_index:02d}"
-        san_id = (
-            f"/subscriptions/{cluster.subscription_id}"
-            f"/resourceGroups/{cluster.node_resource_group}"
-            f"/providers/Microsoft.ElasticSan/elasticSans/{san_name}"
-        )
         volumes.append(
             Volume(
                 index=index,
+                resource_group=cluster.node_resource_group,
                 san_index=san_index,
-                san_name=san_name,
-                san_id=san_id,
+                san_name=f"tel-esan-{cluster_digest}-{san_index:02d}",
             )
         )
     return volumes
 
 
 async def ensure_parent(
-    client: ArmClient, resource_id: str, body: dict[str, Any]
+    operations: ElasticSansOperations | VolumeGroupsOperations,
+    path: tuple[str, ...],
+    resource: models.ElasticSan | models.VolumeGroup,
 ) -> None:
     """Create the SAN or volume group unless it already exists.
 
-    An existing one is used as it is; its settings are not compared to `body`.
+    An existing one is used as it is; its settings are not compared to
+    `resource`.
     """
     try:
-        await client.wait_succeeded(resource_id)
-    except ArmError as error:
-        if error.status != 404:
-            raise
-        print(f"[create] {resource_id}", flush=True)
-        await client.request("PUT", resource_id, body)
-        await client.wait_succeeded(resource_id)
+        await operations.get(*path)
+    except ResourceNotFoundError:
+        print(f"[create] {'/'.join(path)}", flush=True)
+        poller = await operations.begin_create(*path, resource)
+        await poller.result()
 
 
 async def ensure_parents(
-    client: ArmClient, cluster: Cluster, volumes: list[Volume]
+    sans: ElasticSanMgmtClient, cluster: Cluster, volumes: list[Volume]
 ) -> None:
     """Ensure every SAN, then every volume group, the volumes live in."""
     # 1,024 GiB per TiB; 20,000 one-GiB volumes need 20 TiB.
     total_size_tib = math.ceil(VOLUMES_PER_SAN * VOLUME_SIZE_GIB / 1_024)
-    san_body = {
-        "location": cluster.location,
-        "tags": {
+    san = models.ElasticSan(
+        location=cluster.location,
+        tags={
             "telescopeManagedBy": "elastic-san-static-scale",
             "telescopeClusterUid": cluster.uid,
         },
-        "properties": {
-            "sku": {"name": "Premium_LRS", "tier": "Premium"},
-            "baseSizeTiB": BASE_SIZE_TIB,
-            "extendedCapacitySizeTiB": total_size_tib - BASE_SIZE_TIB,
-            "availabilityZones": [AVAILABILITY_ZONE],
-        },
-    }
-    for san_id in dict.fromkeys(volume.san_id for volume in volumes):
-        await ensure_parent(client, san_id, san_body)
+        properties=models.ElasticSanProperties(
+            sku=models.Sku(name="Premium_LRS", tier="Premium"),
+            base_size_ti_b=BASE_SIZE_TIB,
+            extended_capacity_size_ti_b=total_size_tib - BASE_SIZE_TIB,
+            availability_zones=[AVAILABILITY_ZONE],
+        ),
+    )
+    # The first two names of a group path are the resource group and the SAN.
+    for san_path in dict.fromkeys(volume.group_path[:2] for volume in volumes):
+        await ensure_parent(sans.elastic_sans, san_path, san)
     # Only the cluster's node subnets can reach the volumes.
-    group_body = {
-        "properties": {
-            "protocolType": "iSCSI",
-            "encryption": "EncryptionAtRestWithPlatformKey",
-            "networkAcls": {
-                "virtualNetworkRules": [
-                    {"id": subnet_id, "action": "Allow"}
+    group = models.VolumeGroup(
+        properties=models.VolumeGroupProperties(
+            protocol_type="iSCSI",
+            encryption="EncryptionAtRestWithPlatformKey",
+            network_acls=models.NetworkRuleSet(
+                virtual_network_rules=[
+                    models.VirtualNetworkRule(
+                        virtual_network_resource_id=subnet_id, action="Allow"
+                    )
                     for subnet_id in cluster.subnet_ids
                 ]
-            },
-        }
-    }
-    for group_id in dict.fromkeys(volume.group_id for volume in volumes):
-        await ensure_parent(client, group_id, group_body)
+            ),
+        )
+    )
+    for group_path in dict.fromkeys(volume.group_path for volume in volumes):
+        await ensure_parent(sans.volume_groups, group_path, group)
 
 
 async def write(
-    client: ArmClient,
-    method: str,
+    begin: Callable[..., Awaitable[object]],
     volumes: list[Volume],
-    body: dict[str, Any] | None = None,
+    *resource: models.Volume,
 ) -> None:
-    """Send one PUT or DELETE per volume; ArmClient's limiter paces them.
+    """Start one creation or deletion per volume; RateLimitPolicy paces them.
 
-    A write that still fails after ArmClient's retries is logged and the
-    volume keeps its state, so the next reconcile round tries it again.
+    `begin` is the SDK's volumes.begin_create, which also takes the volume to
+    create as `resource`, or volumes.begin_delete. A write that still fails
+    after the SDK's retries is logged and the volume keeps its state, so the
+    next reconcile round tries it again.
     """
     done = 0
 
     async def write_one(volume: Volume) -> None:
         nonlocal done
         try:
-            await client.request(method, volume.id, body)
-        except (ArmError, aiohttp.ClientError, asyncio.TimeoutError) as error:
-            print(f"[write-error] {method} {volume.id}: {error}", flush=True)
+            # Without polling: settle reads the outcome of all the writes with
+            # one List per volume group instead of one poller per volume.
+            await begin(*volume.path, *resource, polling=False)
+        except AzureError as error:
+            print(
+                f"[write-error] {begin.__name__} {'/'.join(volume.path)}: {error}",
+                flush=True,
+            )
             return
         volume.state = SUBMITTED
         done += 1
         # Progress every 500 writes: about six lines per hour-long window.
         if done % 500 == 0 or done == len(volumes):
-            print(f"[write] {method} {done}/{len(volumes)}", flush=True)
+            print(f"[write] {begin.__name__} {done}/{len(volumes)}", flush=True)
 
     await asyncio.gather(*(write_one(volume) for volume in volumes))
 
 
 async def settle(
-    client: ArmClient, volumes: list[Volume], settled_states: tuple[str, ...]
+    sans: ElasticSanMgmtClient, volumes: list[Volume], settled_states: tuple[str, ...]
 ) -> None:
     """Refresh the volumes from ARM until each is in one of `settled_states`.
 
@@ -267,22 +338,24 @@ async def settle(
     deadline = time.monotonic() + SETTLE_TIMEOUT_SECONDS
     pending = volumes
     while pending:
-        by_group: dict[str, list[Volume]] = defaultdict(list)
+        by_group: dict[tuple[str, str, str], list[Volume]] = defaultdict(list)
         for volume in pending:
-            by_group[volume.group_id].append(volume)
+            by_group[volume.group_path].append(volume)
         # One List call per volume group instead of one GET per volume.
-        for group_id, group_volumes in by_group.items():
+        for group_path, group_volumes in by_group.items():
             listed = {
-                item["name"]: item["properties"]
-                for item in await client.list_all(f"{group_id}/volumes")
+                item.name: item.properties
+                async for item in sans.volumes.list_by_volume_group(*group_path)
             }
             for volume in group_volumes:
                 properties = listed.get(volume.name)
                 if properties is None:
                     volume.state = NOT_FOUND
                 else:
+                    # By its JSON name, which gives the plain string; the
+                    # attribute is an enum for the states the SDK knows.
                     volume.state = properties["provisioningState"]
-                    volume.storage_target = properties.get("storageTarget")
+                    volume.storage_target = properties.storage_target
         pending = [volume for volume in pending if volume.state not in settled_states]
         if not pending or time.monotonic() >= deadline:
             return
@@ -294,11 +367,9 @@ async def settle(
         await asyncio.sleep(SETTLE_POLL_SECONDS)
 
 
-async def reconcile(
-    client: ArmClient, volumes: list[Volume], volume_body: dict[str, Any]
-) -> None:
+async def reconcile(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
     """Drive every volume to Succeeded, recreating the ones ARM failed."""
-    await settle(client, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
+    await settle(sans, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
     for round_number in range(1, WRITE_ROUNDS + 1):
         unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
         if not unfinished:
@@ -307,20 +378,21 @@ async def reconcile(
         print(f"[reconcile] round={round_number} unfinished={dict(states)}", flush=True)
 
         failed = [volume for volume in unfinished if volume.state == FAILED]
-        await write(client, "DELETE", failed)
+        await write(sans.volumes.begin_delete, failed)
         await settle(
-            client,
+            sans,
             [volume for volume in failed if volume.state == SUBMITTED],
             (NOT_FOUND,),
         )
         await write(
-            client,
-            "PUT",
+            sans.volumes.begin_create,
             [volume for volume in unfinished if volume.state == NOT_FOUND],
-            volume_body,
+            models.Volume(
+                properties=models.VolumeProperties(size_gi_b=VOLUME_SIZE_GIB)
+            ),
         )
         await settle(
-            client,
+            sans,
             [volume for volume in unfinished if volume.state != NOT_FOUND],
             (SUCCEEDED, FAILED),
         )
@@ -328,7 +400,10 @@ async def reconcile(
     unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
     if unfinished:
         for volume in unfinished:
-            print(f"[unfinished] {volume.id} state={volume.state}", flush=True)
+            print(
+                f"[unfinished] {'/'.join(volume.path)} state={volume.state}",
+                flush=True,
+            )
         raise RuntimeError(
             f"failed to repair {len(unfinished)} volumes after {WRITE_ROUNDS} rounds"
         )
@@ -341,7 +416,7 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
     names, so the mapping must not change."""
     target = volume.storage_target
     if not target:
-        raise RuntimeError(f"{volume.id} has no storage target")
+        raise RuntimeError(f"{'/'.join(volume.path)} has no storage target")
     group_suffix = f"san-{volume.san_index:03d}-group-{volume.group_index:03d}"
     # The form the Elastic SAN CSI driver parses.
     volume_handle = (
@@ -349,30 +424,54 @@ def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
         f"#{volume.group_name}#{volume.name}"
     ).lower()
     # 3260 is the standard iSCSI port, which ARM omits on some responses.
-    portal = f"{target['targetPortalHostname']}:{target.get('targetPortalPort', 3260)}"
+    portal = f"{target.target_portal_hostname}:{target.target_portal_port or 3260}"
     columns = (
         str(volume.index),
         f"telescope-esan-{group_suffix}",
         f"{group_suffix}-volume-{volume.index % VOLUMES_PER_GROUP:04d}",
         volume.san_name,
         volume_handle,
-        target["targetIqn"],
+        target.target_iqn,
         portal,
     )
     return "\t".join(columns) + "\n"
 
 
-async def provision(client: ArmClient, args: argparse.Namespace) -> None:
-    if args.volume_target_total < args.volume_total:
+async def provision(
+    args: argparse.Namespace,
+    credential: AsyncTokenCredential,
+    rate_limit_policy: RateLimitPolicy,
+    **client_options: object,
+) -> None:
+    """`client_options` go to both SDK clients; the tests pass a transport."""
+    volume_total = read_volume_total()
+    if args.volume_target_total < volume_total:
         raise ValueError(
             f"volume target total {args.volume_target_total} is below volumeTotal "
-            f"{args.volume_total}; shrinking is not supported"
+            f"{volume_total}; shrinking is not supported"
         )
-    async with client:
-        cluster = await read_cluster(client, args.cluster_id)
-        volumes = plan_volumes(cluster, args.volume_total, args.volume_target_total)
-        await ensure_parents(client, cluster, volumes)
-        await reconcile(client, volumes, {"properties": {"sizeGiB": VOLUME_SIZE_GIB}})
+    # /subscriptions/<subscription>/resourceGroups/<group>/providers
+    # /Microsoft.ContainerService/managedClusters/<name>
+    _, _, subscription_id, _, resource_group, *_, name = args.cluster_id.split("/")
+    async with (
+        ContainerServiceClient(credential, subscription_id, **client_options) as aks,
+        ElasticSanMgmtClient(
+            credential,
+            subscription_id,
+            per_retry_policies=[rate_limit_policy],
+            retry_status=RETRIES,
+            retry_total=RETRIES,
+            # What a SAN or volume group creation waits between polls when ARM
+            # names no Retry-After. The SDK's 30 s would add up over the 200
+            # volume groups of a SAN.
+            polling_interval=10,
+            **client_options,
+        ) as sans,
+    ):
+        cluster = await read_cluster(aks, resource_group, name)
+        volumes = plan_volumes(cluster, volume_total, args.volume_target_total)
+        await ensure_parents(sans, cluster, volumes)
+        await reconcile(sans, volumes)
     args.volumes_file.write_text(
         "".join(volumes_file_line(cluster, volume) for volume in volumes)
     )
@@ -383,12 +482,6 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--cluster-id", required=True, help="AKS ARM resource ID")
-    parser.add_argument(
-        "--volume-total",
-        type=int,
-        required=True,
-        help="first volume index to provision",
-    )
     parser.add_argument(
         "--volume-target-total",
         type=int,
@@ -405,4 +498,11 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    asyncio.run(provision(ArmClient(), parse_arguments()))
+    asyncio.run(
+        provision(
+            parse_arguments(),
+            # The token of the pipeline's `az login`.
+            AzureCliCredential(),
+            RateLimitPolicy(Limiter(WRITE_RATES), Limiter(LIST_RATES)),
+        )
+    )
