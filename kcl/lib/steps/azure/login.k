@@ -1,15 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-Login = lambda serviceConnection: str, subscription: str, region: str -> steps.Step {
-    Login2(
-        subscription = subscription,
-        region = region,
-        serviceConnection = serviceConnection
-    )
-}
-
-Login2 = lambda \
+Login = lambda \
     subscription: str, \
     region: str, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
@@ -19,5 +11,5 @@ az account set --subscription "${subscription}"
 az config set defaults.location="${region}"
 az account show
 """
-    AzCli(serviceConnection,"Login to Azure", script)
+    AzCli("Login to Azure", script, serviceConnection = serviceConnection)
 }

@@ -1,18 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-CreateVNet = lambda serviceConnection: str, resourceGroup: str, name: str, addressPrefixes: str, subscription: str, assignee: str = "" -> steps.Step {
-    CreateVNet2(
-        resourceGroup = resourceGroup,
-        name = name,
-        addressPrefixes = addressPrefixes,
-        subscription = subscription,
-        assignee = assignee,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateVNet2 = lambda \
+CreateVNet = lambda \
     resourceGroup: str, \
     name: str, \
     addressPrefixes: str, \
@@ -20,7 +9,9 @@ CreateVNet2 = lambda \
     assignee: str = "", \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
-    AzCli(serviceConnection, "Create VNet ${name}", """
+    AzCli(
+        "Create VNet ${name}",
+        """
 az network vnet create \\
   --resource-group "${resourceGroup}" \\
   --name "${name}" \\
@@ -39,21 +30,12 @@ az role assignment create \\
   --assignee-object-id "${assignee}" \\
   --assignee-principal-type ServicePrincipal \\
   --subscription "${subscription}"
-""" if assignee else ""))
-}
-
-CreateSubnet = lambda serviceConnection: str, resourceGroup: str, vnetName: str, name: str, addressPrefixes: str, subscription: str -> steps.Step {
-    CreateSubnet2(
-        resourceGroup = resourceGroup,
-        vnetName = vnetName,
-        name = name,
-        addressPrefixes = addressPrefixes,
-        subscription = subscription,
+""" if assignee else ""),
         serviceConnection = serviceConnection
     )
 }
 
-CreateSubnet2 = lambda \
+CreateSubnet = lambda \
     resourceGroup: str, \
     vnetName: str, \
     name: str, \
@@ -63,7 +45,9 @@ CreateSubnet2 = lambda \
     -> steps.Step {
     # Azure Pipelines step names only support alphanumeric characters and underscores.
     subnetStepName = "createSubnet_${name.replace('-', '_').replace('.', '_')}"
-    AzCli(serviceConnection, "Create subnet ${name}", """
+    AzCli(
+        "Create subnet ${name}",
+        """
 az network vnet subnet create \\
   --resource-group "${resourceGroup}" \\
   --vnet-name "${vnetName}" \\
@@ -78,5 +62,8 @@ SUBNET_ID=$(az network vnet subnet show \\
   --subscription "${subscription}" \\
   --query id -o tsv)
 echo "##vso[task.setvariable variable=${name.upper()}_SUBNET_ID;isOutput=true]$SUBNET_ID"
-""", stepName=subnetStepName)
+""",
+        stepName=subnetStepName,
+        serviceConnection = serviceConnection
+    )
 }

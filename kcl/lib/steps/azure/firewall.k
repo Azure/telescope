@@ -1,22 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-SetupFirewallForSubnet = lambda serviceConnection: str, subscription: str, resourceGroup: str, location: str, name: str, vnetName: str, subnetName: str, policyPath: str = "", minCapacity: str = "", maxCapacity: str = "" -> steps.Step {
-    SetupFirewallForSubnet2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        location = location,
-        name = name,
-        vnetName = vnetName,
-        subnetName = subnetName,
-        policyPath = policyPath,
-        minCapacity = minCapacity,
-        maxCapacity = maxCapacity,
-        serviceConnection = serviceConnection
-    )
-}
-
-SetupFirewallForSubnet2 = lambda \
+SetupFirewallForSubnet = lambda \
     subscription: str, \
     resourceGroup: str, \
     location: str, \
@@ -108,5 +93,5 @@ if [ -n "${policyPath}" ]; then
   rm -f "$FW_CURRENT" "$FW_MERGED"
 fi
 """
-    AzCli(serviceConnection, "Setup firewall ${name} for subnet ${subnetName}", script)
+    AzCli("Setup firewall ${name} for subnet ${subnetName}", script, serviceConnection = serviceConnection)
 }

@@ -15,26 +15,6 @@ import lib.steps.azure
 # `namespace` and check each, then check every pod. Use it for namespaces you
 # own; avoid for system namespaces.
 ValidateWorkloadHealth = lambda \
-    serviceConnection: str, \
-    kind: "deployment" | "statefulset" | "daemonset" | "*", \
-    name: str = "", \
-    namespace: str = "default", \
-    errorPatterns: str = "panic|fatal", \
-    displayName: str = "", \
-    continueOnError: bool = True \
-    -> steps.Step {
-    ValidateWorkloadHealth2(
-        kind = kind,
-        name = name,
-        namespace = namespace,
-        errorPatterns = errorPatterns,
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateWorkloadHealth2 = lambda \
     kind: "deployment" | "statefulset" | "daemonset" | "*", \
     name: str = "", \
     namespace: str = "default", \
@@ -190,5 +170,5 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "Validation passed for ${desc}"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

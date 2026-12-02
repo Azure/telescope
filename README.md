@@ -54,7 +54,7 @@ kcl mod init
 Add the Telescope library as dependencies:
 
 ```bash
-kcl mod add telescope --git https://github.com/Azure/telescope --branch v2
+kcl mod add telescope --git https://github.com/Azure/telescope --tag v2.0.0
 ```
 
 ### 2. Write your pipeline
@@ -86,18 +86,18 @@ The `lib/` directory provides reusable steps you can compose into your pipeline:
 | **Common** | `common.SetRunId()` | Generate a unique run ID for the pipeline |
 | | `common.InstallPythonDependencies()` | Install Python deps from `modules/python/requirements.txt` |
 | | `common.InstallKcl()` | Install the KCL CLI |
-| | `common.UploadResult2(...)` | Upload result JSON to Azure Blob Storage |
-| **Azure** | `azure.Login2(...)` | Authenticate and set subscription/region |
-| | `azure.AzCli2(...)` | Run any Azure CLI script |
-| | `azure.CreateResourceGroup2(...)` | Create a resource group |
-| | `azure.DeleteResourceGroup2(...)` | Delete a resource group (runs on `always()`) |
-| | `azure.CreateNodePool2(...)` | Add a node pool to a cluster |
-| | `azure.GetCredentials2(...)` | Download kubeconfig for a cluster |
-| | `azure.WaitForClusterSucceeded2(...)` | Poll until cluster is provisioned |
-| | `azure.WaitForNodePoolSucceeded2(...)` | Poll until node pool is provisioned |
-| **Kubernetes** | `k8s.CreateKwokNodes2(nodeCount, ...)` | Create and validate simulated nodes with KWOK using an Azure service connection |
-| | `k8s.RunClusterLoader2_2(...)` | Deploy and run ClusterLoader2 workload |
-| | `k8s.PrintCl2PodLogs2(...)` | Print logs from CL2 pods |
+| | `common.UploadResult(...)` | Upload result JSON to Azure Blob Storage |
+| **Azure** | `azure.Login(...)` | Authenticate and set subscription/region |
+| | `azure.AzCli(...)` | Run any Azure CLI script |
+| | `azure.CreateResourceGroup(...)` | Create a resource group |
+| | `azure.DeleteResourceGroup(...)` | Delete a resource group (runs on `always()`) |
+| | `azure.CreateNodePool(...)` | Add a node pool to a cluster |
+| | `azure.GetCredentials(...)` | Download kubeconfig for a cluster |
+| | `azure.WaitForClusterSucceeded(...)` | Poll until cluster is provisioned |
+| | `azure.WaitForNodePoolSucceeded(...)` | Poll until node pool is provisioned |
+| **Kubernetes** | `k8s.CreateKwokNodes(nodeCount, ...)` | Create and validate simulated nodes with KWOK using an Azure service connection |
+| | `k8s.RunClusterLoader2(...)` | Deploy and run ClusterLoader2 workload |
+| | `k8s.PrintCl2PodLogs(...)` | Print logs from CL2 pods |
 | **Utilities** | `util.formatResult(resultJson)` | Wrap results in the Telescope ADX schema |
 | | `util.escapeStr(s)` | Escape backslashes and quotes for shell embedding |
 

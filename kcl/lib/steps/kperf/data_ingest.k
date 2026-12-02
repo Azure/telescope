@@ -22,23 +22,7 @@ BYTES_PER_GIB = 1073741824
 # the pipeline agent by fetching full object bodies.
 # Each batch uses the set name "<name>-b<batch>", so object names are predictable and
 # kperf load profiles can target a batch by its prefix.
-RunKperfDataIngest = lambda serviceConnection: str, dataType: str, namespace: str, name: str, totalGiB: str = "0", total: int = 0, qps: int = DEFAULT_QPS, burst: int = DEFAULT_BURST, size: int = DEFAULT_SIZE_BYTES, groupSize: int = DEFAULT_GROUP_SIZE, batchSize: int = 2000 -> steps.Step {
-    RunKperfDataIngest2(
-        dataType = dataType,
-        namespace = namespace,
-        name = name,
-        totalGiB = totalGiB,
-        total = total,
-        qps = qps,
-        burst = burst,
-        size = size,
-        groupSize = groupSize,
-        batchSize = batchSize,
-        serviceConnection = serviceConnection
-    )
-}
-
-RunKperfDataIngest2 = lambda \
+RunKperfDataIngest = lambda \
     dataType: str, \
     namespace: str, \
     name: str, \
@@ -53,7 +37,6 @@ RunKperfDataIngest2 = lambda \
     -> steps.Step {
     assert total == 0 or totalGiB == "0", "total and totalGiB cannot both be set"
     azure.AzCli(
-        serviceConnection,
         "Ingest ${dataType} data",
         """
 set -euo pipefail
@@ -108,5 +91,6 @@ done
 
 echo "Ingest complete: $completed ${dataType}s created."
 """,
-        condition="and(succeeded(), or(ne('${total}', '0'), ne('${totalGiB}', '0')))")
+        condition="and(succeeded(), or(ne('${total}', '0'), ne('${totalGiB}', '0')))",
+        serviceConnection = serviceConnection)
 }

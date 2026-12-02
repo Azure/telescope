@@ -69,19 +69,19 @@ output = ap.Pipeline {
                     displayName = "Install kubelogin"
                     inputs.kubeloginVersion = "latest"
                 },
-                azure.Login2(
+                azure.Login(
                     SUBSCRIPTION_ID,
                     LOCATION
                 ),
-                azure.CreateResourceGroup2(
+                azure.CreateResourceGroup(
                     RESOURCE_GROUP,
                     LOCATION,
                     SUBSCRIPTION_ID
                 ),
-                azure.AzCli2(
+                azure.AzCli(
                     "Create cluster",
                     createClusterScript),
-                azure.CreateNodePool2(
+                azure.CreateNodePool(
                     CLUSTER,
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID,
@@ -90,21 +90,21 @@ output = ap.Pipeline {
                       sku = "Standard_D8S_v4",
                       count = 4,
                       taintPrefix = CL2_TAINT_PREFIX }),
-                azure.GetCredentials2(
+                azure.GetCredentials(
                     CLUSTER,
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID),
-                *k8s.CreateKwokNodes2(
+                *k8s.CreateKwokNodes(
                     KWOK_NODE_COUNT,
                     params = {
                         "node-manifest-path": "$(Pipeline.Workspace)/s/kcl/example_pipeline/kwok-node.yaml"
                     }),
-                k8s.RunClusterLoader2_2(
+                k8s.RunClusterLoader2(
                     CL2_NAMESPACE,
                     manifest = "kcl/example_pipeline/cl2.yaml"),
-                k8s.PrintCl2PodLogs2(
+                k8s.PrintCl2PodLogs(
                     CL2_NAMESPACE),
-                azure.AzCli2(
+                azure.AzCli(
                     "Collect cl2 pods status",
                     """
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -121,11 +121,11 @@ ${util.formatResult(cl2ResultJson)}
 EOF
 cat /tmp/run-result.json
 """),
-                common.UploadResult2(
+                common.UploadResult(
                     const.DEFAULT_STORAGE_ACCOUNT,
                     const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                     const.DEFAULT_STORAGE_CONTAINER),
-                azure.DeleteResourceGroup2(
+                azure.DeleteResourceGroup(
                     RESOURCE_GROUP,
                     SUBSCRIPTION_ID)
             ]

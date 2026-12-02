@@ -1,18 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-CreateResourceGroup = lambda serviceConnection: str, name: str, location: str, subscription: str, tags: str = "", condition: str = Undefined -> steps.Step {
-    CreateResourceGroup2(
-        name = name,
-        location = location,
-        subscription = subscription,
-        tags = tags,
-        condition = condition,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateResourceGroup2 = lambda \
+CreateResourceGroup = lambda \
     name: str, \
     location: str, \
     subscription: str, \
@@ -28,22 +17,13 @@ az group create \\
 ${"--tags " + tags if tags else ""}
 """
     AzCli(
-        serviceConnection,
         "Create resource group in ${location} (${subscription})",
         script,
-        condition = condition)
-}
-
-DeleteResourceGroup = lambda serviceConnection: str, name: str, subscription: str, condition: str = "always()" -> steps.Step {
-    DeleteResourceGroup2(
-        name = name,
-        subscription = subscription,
         condition = condition,
-        serviceConnection = serviceConnection
-    )
+        serviceConnection = serviceConnection)
 }
 
-DeleteResourceGroup2 = lambda \
+DeleteResourceGroup = lambda \
     name: str, \
     subscription: str, \
     condition: str = "always()", \
@@ -79,8 +59,8 @@ done
 az group delete --name "${name}" --subscription "${subscription}" --yes
 """
     AzCli(
-        serviceConnection,
         "Delete resource group (${subscription})",
         script,
-        condition = condition)
+        condition = condition,
+        serviceConnection = serviceConnection)
 }

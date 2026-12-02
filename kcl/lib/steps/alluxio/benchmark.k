@@ -18,23 +18,13 @@ warp_get=(/tools/warp get "--host=$hosts" --bucket=blob --access-key=warp --secr
 """
 }
 
-RunColdWarpGet = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
-    RunColdWarpGet2(
-        workDir = workDir,
-        resultDir = resultDir,
-        checksDir = checksDir,
-        serviceConnection = serviceConnection
-    )
-}
-
-RunColdWarpGet2 = lambda \
+RunColdWarpGet = lambda \
     workDir: str, \
     resultDir: str, \
     checksDir: str, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Run single-pass cold-start Warp GET"
         WarpGetSetup("cold-start", workDir, resultDir, checksDir) + """
 command -v zstd >/dev/null || fail "zstd is required to read the raw Warp operations"
@@ -63,27 +53,18 @@ client_exec cat /results/cold-start.csv.zst > "${resultDir}/cold-start.csv.zst"
 zstd -dc "${resultDir}/cold-start.csv.zst" |
     jq -Rse -L "${checksDir}" 'include "checks"; cold_warp_summary(${OBJECT_COUNT}; ${OBJECT_SIZE_BYTES})' > "${resultDir}/cold-start-summary.json"
 """
-        env = {BLOB_SAS = "$(BLOB_SAS)"}
-    )
-}
-
-RunWarmWarpGet = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
-    RunWarmWarpGet2(
-        workDir = workDir,
-        resultDir = resultDir,
-        checksDir = checksDir,
+        env = {BLOB_SAS = "$(BLOB_SAS)"},
         serviceConnection = serviceConnection
     )
 }
 
-RunWarmWarpGet2 = lambda \
+RunWarmWarpGet = lambda \
     workDir: str, \
     resultDir: str, \
     checksDir: str, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Run warm-cache Warp GET"
         WarpGetSetup("warm-cache", workDir, resultDir, checksDir) + """
 start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -108,27 +89,18 @@ jq -e -L "${checksDir}" \\
 counts="$(cache_report after-warm)"
 [[ "$(jq -r '.all' <<< "$counts")" == ${OBJECT_COUNT} ]] || fail "Dataset was not fully cached after the warm phase"
 """
-        env = {BLOB_SAS = "$(BLOB_SAS)"}
-    )
-}
-
-PreloadAlluxioDataset = lambda serviceConnection: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
-    PreloadAlluxioDataset2(
-        workDir = workDir,
-        resultDir = resultDir,
-        checksDir = checksDir,
+        env = {BLOB_SAS = "$(BLOB_SAS)"},
         serviceConnection = serviceConnection
     )
 }
 
-PreloadAlluxioDataset2 = lambda \
+PreloadAlluxioDataset = lambda \
     workDir: str, \
     resultDir: str, \
     checksDir: str, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Preload all ${OBJECT_COUNT} objects into the Alluxio cache"
         ShellSetup(workDir, resultDir) + AlluxioCommands(checksDir, resultDir) + """
 alluxio job load --path /blob --submit | redact > "${resultDir}/preload-submit.txt"
@@ -149,6 +121,7 @@ while :; do
 done
 """
         stepName = "alluxio_preload"
-        env = {BLOB_SAS = "$(BLOB_SAS)"}
+        env = {BLOB_SAS = "$(BLOB_SAS)"},
+        serviceConnection = serviceConnection
     )
 }

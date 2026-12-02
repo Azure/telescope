@@ -8,15 +8,7 @@ import lib.steps.azure
 # workload itself, pair with ValidateWorkloadHealth on the workload the cluster
 # actually runs (e.g. daemonset kube-system/kube-proxy, or the cilium daemonset
 # on kube-proxy-replacement clusters).
-ValidateClusterIPService = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
-    ValidateClusterIPService2(
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateClusterIPService2 = lambda \
+ValidateClusterIPService = lambda \
     displayName: str = "", \
     continueOnError: bool = True, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
@@ -86,5 +78,5 @@ fi
 echo "client output: $out"
 echo "ClusterIP service validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

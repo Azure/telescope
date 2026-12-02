@@ -54,34 +54,6 @@ DEFAULT_AKS_JUMPBOX_ROLES = [
 # NSG rule is created. `--generate-ssh-keys` is kept only to satisfy `az vm create`'s Linux auth
 # requirement; the generated key on the agent is unused.
 CreateJumpbox = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    resourceGroup: str, \
-    name: str, \
-    vnetName: str, \
-    subnetName: str = "jumpbox", \
-    adminUsername: str = "azureuser", \
-    vmSize: str = "Standard_D16ds_v5", \
-    image: str = "Ubuntu2204", \
-    cloudInit: str = DEFAULT_JUMPBOX_CLOUD_INIT, \
-    roles: [RoleAssignment] = DEFAULT_AKS_JUMPBOX_ROLES \
-    -> steps.Step {
-    CreateJumpbox2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        name = name,
-        vnetName = vnetName,
-        subnetName = subnetName,
-        adminUsername = adminUsername,
-        vmSize = vmSize,
-        image = image,
-        cloudInit = cloudInit,
-        roles = roles,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateJumpbox2 = lambda \
     subscription: str, \
     resourceGroup: str, \
     name: str, \
@@ -148,7 +120,7 @@ JUMPBOX_PRINCIPAL_ID=$(az vm identity assign \\
   --subscription "${subscription}" \\
   --query systemAssignedIdentity -o tsv)
 ${roleAssignments}"""
-    AzCli(serviceConnection, "Create jumpbox ${name}", script)
+    AzCli("Create jumpbox ${name}", script, serviceConnection = serviceConnection)
 }
 
 # Bash function reused by UploadTextFileToJumpbox, RunScriptOnJumpbox,
@@ -188,24 +160,6 @@ run_script_on_jumpbox() {
 """
 
 UploadTextFileToJumpbox = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    resourceGroup: str, \
-    vmName: str, \
-    localFile: str, \
-    remoteFile: str \
-    -> steps.Step {
-    UploadTextFileToJumpbox2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        vmName = vmName,
-        localFile = localFile,
-        remoteFile = remoteFile,
-        serviceConnection = serviceConnection
-    )
-}
-
-UploadTextFileToJumpbox2 = lambda \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
@@ -252,28 +206,10 @@ REMOTE_SCRIPT
 fi
 echo "$run_command_output"
 """
-    AzCli(serviceConnection, "Upload ${localFile} to jumpbox", script)
+    AzCli("Upload ${localFile} to jumpbox", script, serviceConnection = serviceConnection)
 }
 
 RunScriptOnJumpbox = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    resourceGroup: str, \
-    vmName: str, \
-    displayName: str, \
-    command: str \
-    -> steps.Step {
-    RunScriptOnJumpbox2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        vmName = vmName,
-        displayName = displayName,
-        command = command,
-        serviceConnection = serviceConnection
-    )
-}
-
-RunScriptOnJumpbox2 = lambda \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
@@ -297,26 +233,10 @@ REMOTE_SCRIPT
 fi
 echo "$run_command_output"
 """
-    AzCli(serviceConnection, displayName, script)
+    AzCli(displayName, script, serviceConnection = serviceConnection)
 }
 
 ApplyManifestOnJumpbox = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    resourceGroup: str, \
-    vmName: str, \
-    manifest: str \
-    -> [steps.Step] {
-    ApplyManifestOnJumpbox2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        vmName = vmName,
-        manifest = manifest,
-        serviceConnection = serviceConnection
-    )
-}
-
-ApplyManifestOnJumpbox2 = lambda \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
@@ -326,15 +246,14 @@ ApplyManifestOnJumpbox2 = lambda \
     remoteManifest = "/var/tmp/telescope/$(Build.BuildId)/manifest.yaml"
     [
         UploadTextFileToJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
             manifest,
-            remoteManifest
+            remoteManifest,
+            serviceConnection = serviceConnection
         ),
         RunScriptOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
@@ -344,7 +263,8 @@ export KUBECONFIG=/var/tmp/telescope-kubeconfig
 test -s "$KUBECONFIG"
 trap 'rm -f "${remoteManifest}"' EXIT
 kubectl apply -f "${remoteManifest}"
-"""
+""",
+            serviceConnection = serviceConnection
         ),
     ]
 }
@@ -410,28 +330,10 @@ REMOTE_SCRIPT
   sleep ${pollIntervalSeconds}
 done
 """
-    AzCli(serviceConnection, "Wait for ClusterLoader2 completion from jumpbox", script)
+    AzCli("Wait for ClusterLoader2 completion from jumpbox", script, serviceConnection = serviceConnection)
 }
 
 RunClusterLoader2OnJumpbox = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    resourceGroup: str, \
-    vmName: str, \
-    cl2ConfigFile: str, \
-    pollIntervalSeconds: int = 30 \
-    -> [steps.Step] {
-    RunClusterLoader2OnJumpbox2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        vmName = vmName,
-        cl2ConfigFile = cl2ConfigFile,
-        pollIntervalSeconds = pollIntervalSeconds,
-        serviceConnection = serviceConnection
-    )
-}
-
-RunClusterLoader2OnJumpbox2 = lambda \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
@@ -442,15 +344,14 @@ RunClusterLoader2OnJumpbox2 = lambda \
     remoteCl2ConfigFile = "/var/tmp/telescope/$(Build.BuildId)/cl2.yaml"
     [
         UploadTextFileToJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
             cl2ConfigFile,
-            remoteCl2ConfigFile
+            remoteCl2ConfigFile,
+            serviceConnection = serviceConnection
         ),
         RunScriptOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
@@ -462,7 +363,8 @@ test -s "${remoteCl2ConfigFile}"
 trap 'rm -f "${remoteCl2ConfigFile}"' EXIT
 kubectl create namespace "clusterloader2" --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f "${remoteCl2ConfigFile}"
-"""
+""",
+            serviceConnection = serviceConnection
         ),
         _WaitForClusterLoader2CompletionOnJumpbox(
             subscription,

@@ -5,15 +5,7 @@ import lib.steps.azure
 # azure-cns: a new pod gets an IP from the CNI IPAM, and the pod dataplane can
 # reach in-cluster services. For daemonset/pod health, pair with
 # ValidateWorkloadHealth(kind="daemonset", name="azure-cns", namespace="kube-system").
-ValidateAzureCNS = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
-    ValidateAzureCNS2(
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateAzureCNS2 = lambda \
+ValidateAzureCNS = lambda \
     displayName: str = "", \
     continueOnError: bool = True, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
@@ -36,5 +28,5 @@ if ! echo "$reach_out" | grep -q 'REACHABLE'; then
 fi
 echo "azure-cns validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

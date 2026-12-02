@@ -19,26 +19,17 @@ python3 ${KWOK_SCRIPT} \
   --node-count ${nodeCount} \
   ${extraArgs}"""
     azure.AzCli(
-        serviceConnection,
         displayName,
         "cd modules/python\n" + script,
-        continueOnError = continueOnError
+        continueOnError = continueOnError,
+        serviceConnection = serviceConnection
     )
 }
 
 # Returns two pipeline steps: one to create KWOK nodes (optionally tolerant of
 # transient errors via continueOnError), and one to validate them strictly so
 # that a real validation failure always fails the pipeline.
-CreateKwokNodes = lambda serviceConnection: str, nodeCount: int, continueOnError: bool = Undefined, params: {str:str} = {} -> [steps.Step] {
-    CreateKwokNodes2(
-        nodeCount = nodeCount,
-        continueOnError = continueOnError,
-        params = params,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateKwokNodes2 = lambda \
+CreateKwokNodes = lambda \
     nodeCount: int, \
     continueOnError: bool = Undefined, \
     params: {str:str} = {}, \

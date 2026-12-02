@@ -5,15 +5,7 @@ import lib.steps.azure
 # coredns: a DNS query resolves the in-cluster kubernetes API service to a
 # valid ClusterIP. For pod/controller health, pair with
 # ValidateWorkloadHealth(kind="deployment", name="coredns", namespace="kube-system").
-ValidateCoreDNS = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
-    ValidateCoreDNS2(
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateCoreDNS2 = lambda \
+ValidateCoreDNS = lambda \
     displayName: str = "", \
     continueOnError: bool = True, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
@@ -34,5 +26,5 @@ fi
 
 echo "coredns validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

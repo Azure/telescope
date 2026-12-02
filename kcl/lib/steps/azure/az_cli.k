@@ -1,20 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-AzCli = lambda serviceConnection: str, displayName: str, script: str, condition: str = Undefined, continueOnError: bool = Undefined, stepName: str = Undefined, timeoutInMinutes: int = Undefined, env: {str: str} = Undefined -> steps.Step {
-    AzCli2(
-        displayName = displayName,
-        script = script,
-        condition = condition,
-        continueOnError = continueOnError,
-        stepName = stepName,
-        timeoutInMinutes = timeoutInMinutes,
-        env = env,
-        serviceConnection = serviceConnection
-    )
-}
-
-AzCli2 = lambda \
+AzCli = lambda \
     displayName: str, \
     script: str, \
     condition: str = Undefined, \

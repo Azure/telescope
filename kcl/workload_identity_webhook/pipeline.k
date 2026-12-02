@@ -14,7 +14,7 @@ RATES = [100, 150, 200, 250]
 
 RunBenchmark = lambda rate: int -> [steps.Step] {
     [
-        azure.AzCli2(
+        azure.AzCli(
             "Prepare WI resources for ${rate}/sec",
             """
 set -euo pipefail
@@ -43,14 +43,14 @@ fi
 """
             displayName = "Prepare ${rate}/sec runner group"
         },
-        kperf.RunKperfRunnerGroup2(
+        kperf.RunKperfRunnerGroup(
             RUNNER_IMAGE,
             "file://$(Agent.TempDirectory)/$(RUN_ID)-r${rate}-runner-group.yaml",
             affinity="agentpool=runner",
             displayName="Run kperf runner group at ${rate} CREATEs/sec"),
-        kperf.FetchKperfRunnerGroupResult2(
+        kperf.FetchKperfRunnerGroupResult(
             displayName="Wait for ${rate}/sec runner group result"),
-        azure.AzCli2(
+        azure.AzCli(
             "Delete namespace from ${rate}/sec run",
             """
 set -euo pipefail
@@ -102,14 +102,14 @@ output = ap.Pipeline {
                     task = "KubeloginInstaller@0"
                     displayName = "Install kubelogin"
                 },
-                azure.Login2(
+                azure.Login(
                     SUBSCRIPTION_ID,
                     LOCATION),
-                azure.CreateResourceGroup2(
+                azure.CreateResourceGroup(
                     "$(RESOURCE_GROUP)",
                     LOCATION,
                     SUBSCRIPTION_ID),
-                azure.AzCli2(
+                azure.AzCli(
                     "Create H2 cluster with OIDC and workload identity",
                     """
 az extension add \\
@@ -147,7 +147,7 @@ az aks create \\
   --tags SkipAKSCluster=true \\
   --yes
 """),
-                azure.CreateNodePool2(
+                azure.CreateNodePool(
                     "$(CLUSTER)",
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
@@ -156,22 +156,22 @@ az aks create \\
                         sku = "Standard_D4s_v5"
                         count = 1
                     }),
-                azure.GetCredentials2(
+                azure.GetCredentials(
                     "$(CLUSTER)",
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID),
                 kperf.InstallRunkperf(RUNNER_IMAGE),
-                azure.AzCli2(
+                azure.AzCli(
                     "Convert kubeconfig for Azure CLI login",
                     "kubelogin convert-kubeconfig -l azurecli"),
                 common.RecordCurrentTime("BENCHMARK_START_TIME"),
                 *[step for rate in RATES for step in RunBenchmark(rate)],
-                asi_dashboard.PrintAsiDashboardUrl2(
+                asi_dashboard.PrintAsiDashboardUrl(
                     "$(CLUSTER)",
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     startTime="$(BENCHMARK_START_TIME)"),
-                azure.DeleteResourceGroup2(
+                azure.DeleteResourceGroup(
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     condition="and(always(), not(\${{ parameters.keep_cluster }}))"),

@@ -63,18 +63,7 @@ create_node_pool() {
 }
 """
 
-CreateNodePool = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, pool: NodePool, noWait: bool = False -> steps.Step {
-    CreateNodePool2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        pool = pool,
-        noWait = noWait,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateNodePool2 = lambda \
+CreateNodePool = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -109,7 +98,7 @@ create_node_pool \\
   --mode User \\
   ${flags}
 """
-    AzCli(serviceConnection, "Create node pool ${pool.name}", script)
+    AzCli("Create node pool ${pool.name}", script, serviceConnection = serviceConnection)
 }
 
 # CreateNodePoolsFromPipelineParameter splits a pipeline-provided node count
@@ -123,7 +112,7 @@ create_node_pool \\
 #       default = 14997
 #   }
 #   azure.CreateNodePoolsFromPipelineParameter(
-#       SERVICE_CONNECTION, CLUSTER_NAME, RESOURCE_GROUP, SUBSCRIPTION_ID,
+#       CLUSTER_NAME, RESOURCE_GROUP, SUBSCRIPTION_ID,
 #       "Standard_D4s_v3",
 #       totalNodesParameterName = "\${{ parameters.total_nodes }}"
 #   )
@@ -131,34 +120,6 @@ create_node_pool \\
 # Azure DevOps replaces the expression with the selected count before execution.
 # For a node count known during KCL generation, use PlanNodePools and CreateNodePool.
 CreateNodePoolsFromPipelineParameter = lambda \
-    serviceConnection: str, \
-    cluster: str, \
-    resourceGroup: str, \
-    subscription: str, \
-    sku: str, \
-    totalNodesParameterName: str, \
-    maxNodesPerPool: int = 800, \
-    namePrefix: str = "workerpool", \
-    vnetSubnetId: str = "", \
-    osSKU: str = "", \
-    linuxOsConfig: str = "" \
-    -> steps.Step {
-    CreateNodePoolsFromPipelineParameter2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        sku = sku,
-        totalNodesParameterName = totalNodesParameterName,
-        maxNodesPerPool = maxNodesPerPool,
-        namePrefix = namePrefix,
-        vnetSubnetId = vnetSubnetId,
-        osSKU = osSKU,
-        linuxOsConfig = linuxOsConfig,
-        serviceConnection = serviceConnection
-    )
-}
-
-CreateNodePoolsFromPipelineParameter2 = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -223,7 +184,7 @@ while [ "$remaining" -gt 0 ]; do
   pool_index=$((pool_index + 1))
 done
 """
-    AzCli(serviceConnection, "Create node pools from pipeline parameter", script)
+    AzCli("Create node pools from pipeline parameter", script, serviceConnection = serviceConnection)
 }
 
 # PlanNodePools expands a {sku: totalNodes} map into an ordered list of

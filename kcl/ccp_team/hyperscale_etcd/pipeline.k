@@ -65,15 +65,15 @@ makeIngestionJob = lambda jobName: str, displayName: str, dataType: str, namespa
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             },
-            azure.GetCredentials2(
+            azure.GetCredentials(
                 "$(CLUSTER)",
                 "$(RESOURCE_GROUP)",
                 SUBSCRIPTION_ID),
-            azure.AzCli2(
+            azure.AzCli(
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli"),
             kperf.InstallRunkperf(RUNNER_IMAGE),
-            kperf.RunKperfDataIngest2(
+            kperf.RunKperfDataIngest(
                 dataType=dataType,
                 namespace=namespace,
                 name="$(System.JobId)",
@@ -141,21 +141,21 @@ output = ap.Pipeline {
             timeoutInMinutes = 1440
             steps = [
                 Bootstrap(),
-                azure.Login2(
+                azure.Login(
                     SUBSCRIPTION_ID,
                     LOCATION
                 ),
-                azure.CreateResourceGroup2(
+                azure.CreateResourceGroup(
                     RESOLVED_RESOURCE_GROUP,
                     LOCATION,
                     SUBSCRIPTION_ID,
                     condition="and(succeeded(), not(${USE_EXISTING_CLUSTER}))"
                 ),
-                azure.AzCli2(
+                azure.AzCli(
                     "Create cluster",
                     createClusterScript,
                     condition="and(succeeded(), not(${USE_EXISTING_CLUSTER}))"),
-                azure.WaitForClusterSucceeded2(
+                azure.WaitForClusterSucceeded(
                     RESOLVED_CLUSTER,
                     RESOLVED_RESOURCE_GROUP,
                     SUBSCRIPTION_ID),
@@ -201,12 +201,12 @@ echo "##vso[task.setvariable variable=BENCHMARK_START_TIME;isOutput=true]$START_
                 BENCHMARK_START_TIME = "$[ dependencies.setup.outputs['timestamp.BENCHMARK_START_TIME'] ]"
             }
             steps = [
-                asi_dashboard.PrintAsiDashboardUrl2(
+                asi_dashboard.PrintAsiDashboardUrl(
                     "$(CLUSTER)",
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     startTime="$(BENCHMARK_START_TIME)"),
-                azure.DeleteResourceGroup2(
+                azure.DeleteResourceGroup(
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     condition="and(always(), not(${USE_EXISTING_CLUSTER}), not(\${{ parameters.keep_cluster }}))")

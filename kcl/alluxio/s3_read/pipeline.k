@@ -84,7 +84,7 @@ output = ap.Pipeline {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             }
-            alluxio.RecordRunConfiguration2(
+            alluxio.RecordRunConfiguration(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 ALLUXIO_IMAGE_REPOSITORY
@@ -112,12 +112,12 @@ output = ap.Pipeline {
                     clientVersion = "8.12.1"
                 }
             )
-            azure.CreateResourceGroup2(
+            azure.CreateResourceGroup(
                 RESOURCE_GROUP
                 LOCATION
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli2(
+            azure.AzCli(
                 "Create cluster"
                 """
 az aks create \\
@@ -140,34 +140,34 @@ az aks create \\
   --yes
 """
             )
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 WORKER_POOL
             )
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 CLIENT_POOL
             )
-            azure.GetCredentials2(
+            azure.GetCredentials(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli2(
+            azure.AzCli(
                 "Convert kubeconfig to Entra ID login"
                 'kubelogin convert-kubeconfig -l azurecli'
             )
-            alluxio.ConfigureImagePullAccess2(
+            alluxio.ConfigureImagePullAccess(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.SeedS3ReadData2(
+            alluxio.SeedS3ReadData(
                 const.DEFAULT_SUBSCRIPTION_ID
                 RESOURCE_GROUP
                 LOCATION
@@ -179,12 +179,12 @@ az aks create \\
                 CHECKS_DIR
             )
             # The page-store disk must be mounted before the workers start.
-            alluxio.PrepareWorkerNvme2(
+            alluxio.PrepareWorkerNvme(
                 "${CHECKS_DIR}/nvme.yaml"
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.InstallOperator2(
+            alluxio.InstallOperator(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 OPERATOR_IMAGE_REPOSITORY
@@ -192,14 +192,14 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.CreateAlluxioCluster2(
+            alluxio.CreateAlluxioCluster(
                 ALLUXIO_IMAGE_REPOSITORY
                 "${CHECKS_DIR}/cluster.yaml"
                 LICENSE_MANIFEST
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.MountBlobStorage2(
+            alluxio.MountBlobStorage(
                 LOCAL_ACCOUNT
                 "s3-data"
                 "LOCAL_DATA_SAS"
@@ -208,7 +208,7 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.MountBlobStorage2(
+            alluxio.MountBlobStorage(
                 REMOTE_ACCOUNT
                 "s3-data"
                 "REMOTE_DATA_SAS"
@@ -217,7 +217,7 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.MountBlobStorage2(
+            alluxio.MountBlobStorage(
                 LOCAL_ACCOUNT
                 "checkpoint"
                 "CHECKPOINT_READ_SAS"
@@ -226,20 +226,20 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.CreateS3ReadClients2(
+            alluxio.CreateS3ReadClients(
                 "${CHECKS_DIR}/clients.yaml"
                 "${CHECKS_DIR}/s3c.sh"
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.SeedCheckpointSets2(
+            alluxio.SeedCheckpointSets(
                 LOCAL_ACCOUNT
                 WORK_DIR
                 RESULT_DIR
                 CHECKS_DIR
             )
             common.RecordCurrentTime("BENCHMARK_START_TIME")
-            *[alluxio.RunS3ReadScenarios2(
+            *[alluxio.RunS3ReadScenarios(
                 LOCAL_ACCOUNT
                 REMOTE_ACCOUNT
                 WORK_DIR
@@ -247,7 +247,7 @@ az aks create \\
                 CHECKS_DIR
                 group
             ) for group in alluxio.S3_READ_SCENARIO_GROUPS]
-            alluxio.RunCheckpointLoad2(
+            alluxio.RunCheckpointLoad(
                 const.DEFAULT_SUBSCRIPTION_ID
                 RESOURCE_GROUP
                 LOCAL_ACCOUNT
@@ -261,7 +261,7 @@ az aks create \\
                 RESULT_DIR
                 CHECKS_DIR
             )
-            alluxio.CollectDiagnostics2(
+            alluxio.CollectDiagnostics(
                 WORK_DIR
                 RESULT_DIR
             )
@@ -278,7 +278,7 @@ az aks create \\
                     artifact = "alluxio-s3-read-$(System.JobAttempt)"
                 }
             }
-            azure.DeleteResourceGroup2(
+            azure.DeleteResourceGroup(
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 condition = "and(always(), eq(variables['SHOULD_CLEAN_UP_RESOURCE_GROUP'], 'true'))"

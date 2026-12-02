@@ -5,16 +5,7 @@ import lib.steps.azure
 # Validate a CSI-backed StorageClass by creating a PVC, mounting it in a
 # short-lived pod, and writing and reading a file. This validates provisioning
 # and node mount behavior; validate the driver workloads separately.
-ValidateCsiNode = lambda serviceConnection: str, storageClass: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
-    ValidateCsiNode2(
-        storageClass = storageClass,
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateCsiNode2 = lambda \
+ValidateCsiNode = lambda \
     storageClass: str, \
     displayName: str = "", \
     continueOnError: bool = True, \
@@ -94,5 +85,5 @@ fi
 
 echo "CSI storage class ${storageClass} validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

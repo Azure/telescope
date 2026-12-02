@@ -6,15 +6,7 @@ import lib.steps.azure
 # every Node carries a providerID. For generic controller/pod health, pair this
 # with ValidateWorkloadHealth(kind="daemonset", name="cloud-node-manager",
 # namespace="kube-system") from k8s/validate_workload.k.
-ValidateCloudNodeManager = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
-    ValidateCloudNodeManager2(
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateCloudNodeManager2 = lambda \
+ValidateCloudNodeManager = lambda \
     displayName: str = "", \
     continueOnError: bool = True, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
@@ -44,5 +36,5 @@ fi
 
 echo "cloud-node-manager validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

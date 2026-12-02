@@ -30,7 +30,7 @@ test_s3_read_scenario_groups = lambda {
     ]
     # summary.json requires exactly scenarios 1-10, each run once.
     assert [scenario.id for group in S3_READ_SCENARIO_GROUPS for scenario in group] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    steps = [RunS3ReadScenarios("sc", "local", "remote", "w", "r", "c", group) for group in S3_READ_SCENARIO_GROUPS]
+    steps = [RunS3ReadScenarios("local", "remote", "w", "r", "c", group, serviceConnection = "sc") for group in S3_READ_SCENARIO_GROUPS]
     assert [step.name for step in steps] == ["s3_read_scenarios_1_3", "s3_read_scenarios_4_5", "s3_read_scenarios_6_7", "s3_read_scenarios_8_10"]
     # Only the first group starts the index and warms the datasets.
     assert [": > \"r/runs/index.jsonl\"" in step.inputs.inlineScript for step in steps] == [True, False, False, False]
@@ -56,7 +56,7 @@ test_derived_scenario_fields_cannot_be_set = lambda {
 }
 
 test_scenario_calls = lambda {
-    calls = [line for group in S3_READ_SCENARIO_GROUPS for line in RunS3ReadScenarios("sc", "loc", "rem", "w", "r", "c", group).inputs.inlineScript.split("\n") if line.startswith("run_scenario ")]
+    calls = [line for group in S3_READ_SCENARIO_GROUPS for line in RunS3ReadScenarios("loc", "rem", "w", "r", "c", group, serviceConnection = "sc").inputs.inlineScript.split("\n") if line.startswith("run_scenario ")]
     assert calls == [
         """run_scenario '{"id": 1, "name": "remote small get", "kind": "get", "dataset": "remote", "concurrency": 16, "rangeBytes": 0}' xregion rem remote-data KIND=get KEY_FORMAT='small/obj-%04d.bin' KEY_COUNT=1024 OBJECT_BYTES=1048576 CONCURRENCY=16 RANGE_BYTES=0 BATCH_REQUESTS=50 MAX_REQUESTS_PER_WORKER=100000"""
         """run_scenario '{"id": 2, "name": "remote big get", "kind": "get", "dataset": "remote", "concurrency": 16, "rangeBytes": 0}' xregion rem remote-data KIND=get KEY_FORMAT='object-%02d.bin' KEY_COUNT=16 OBJECT_BYTES=67108864 CONCURRENCY=16 RANGE_BYTES=0 BATCH_REQUESTS=4 MAX_REQUESTS_PER_WORKER=2000"""
@@ -111,14 +111,14 @@ test_get_rejects_range_size = lambda {
 test_scenario_steps_check_the_cache_hit = lambda {
     # Every scenario group reads the workers' UFS counter around each Alluxio rep and fails a rep that read
     # from Blob; the helper is defined once per step.
-    scripts = [RunS3ReadScenarios("sc", "local", "remote", "w", "r", "c", group).inputs.inlineScript for group in S3_READ_SCENARIO_GROUPS]
+    scripts = [RunS3ReadScenarios("local", "remote", "w", "r", "c", group, serviceConnection = "sc").inputs.inlineScript for group in S3_READ_SCENARIO_GROUPS]
     assert all script in scripts {
         len(script.split("\nworker_ufs_bytes() {")) == 2 and "served_from_cache($ufs_bytes)" in script
     }
 }
 
 test_checkpoint_load_spreads_pods_over_workers = lambda {
-    script = RunCheckpointLoad("sc", "sub", "rg", "local", "w", "r", "c").inputs.inlineScript
+    script = RunCheckpointLoad("sub", "rg", "local", "w", "r", "c", serviceConnection = "sc").inputs.inlineScript
     assert len(script.split("\nworker_ufs_bytes() {")) == 2
     assert "HOST_OFFSET=$((index - 1))" in script
     # Each rep reads one checkpoint set: 8 keys set-<set>/part-0..7.bin of 2 GiB.

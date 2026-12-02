@@ -6,18 +6,7 @@ import lib.steps.azure
 # token in the Secret expires 3 hours after it is issued (az acr login --expose-token). A pipeline that pulls
 # images later than that runs the step again with isRefresh, which replaces the Secret in the existing
 # namespaces.
-ConfigureImagePullAccess = lambda serviceConnection: str, registryName: str, registrySubscription: str, workDir: str, resultDir: str, isRefresh: bool = False -> steps.Step {
-    ConfigureImagePullAccess2(
-        registryName = registryName,
-        registrySubscription = registrySubscription,
-        workDir = workDir,
-        resultDir = resultDir,
-        isRefresh = isRefresh,
-        serviceConnection = serviceConnection
-    )
-}
-
-ConfigureImagePullAccess2 = lambda \
+ConfigureImagePullAccess = lambda \
     registryName: str, \
     registrySubscription: str, \
     workDir: str, \
@@ -26,7 +15,6 @@ ConfigureImagePullAccess2 = lambda \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         ("Refresh" if isRefresh else "Configure") + " short-lived ACR image pull credentials"
         ShellSetup(workDir, resultDir) + SecretCommands(workDir) + """
 # The shared registry has a delete lock; keep credentials inside the disposable cluster instead of creating RBAC grants.
@@ -55,6 +43,7 @@ for namespace in alx-ns alluxio-operator; do
 done
 unset REGISTRY_TOKEN pull_secret
 """
-        stepName = "alluxio_acr_credentials" + ("_refresh" if isRefresh else "")
+        stepName = "alluxio_acr_credentials" + ("_refresh" if isRefresh else ""),
+        serviceConnection = serviceConnection
     )
 }

@@ -3,18 +3,7 @@ import lib.const
 import lib.steps.azure
 
 # Install kube-prometheus-stack via Helm. Caller must run InstallHelm and azure.GetCredentials first, and check in a values.yaml.
-InstallPrometheus = lambda serviceConnection: str, valuesFile: str, namespace: str = "monitoring", releaseName: str = "prometheus", chartVersion: str = "", waitTimeout: str = "10m" -> steps.Step {
-    InstallPrometheus2(
-        valuesFile = valuesFile,
-        namespace = namespace,
-        releaseName = releaseName,
-        chartVersion = chartVersion,
-        waitTimeout = waitTimeout,
-        serviceConnection = serviceConnection
-    )
-}
-
-InstallPrometheus2 = lambda \
+InstallPrometheus = lambda \
     valuesFile: str, \
     namespace: str = "monitoring", \
     releaseName: str = "prometheus", \
@@ -41,5 +30,5 @@ helm upgrade --install "${releaseName}" prometheus-community/kube-prometheus-sta
 
 echo "==> Prometheus release '${releaseName}' is ready in namespace '${namespace}'"
 """
-    azure.AzCli(serviceConnection, "Install Prometheus", script)
+    azure.AzCli("Install Prometheus", script, serviceConnection = serviceConnection)
 }

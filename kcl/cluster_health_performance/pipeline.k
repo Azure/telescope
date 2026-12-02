@@ -98,15 +98,15 @@ buildJob = lambda config: ClusterConfig -> job.Job {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             }
-            azure.Login2(
+            azure.Login(
                 SUBSCRIPTION_ID,
                 config.region)
-            azure.CreateResourceGroup2(
+            azure.CreateResourceGroup(
                 "$(RUN_ID)",
                 config.region,
                 SUBSCRIPTION_ID)
             # AKS cluster with Azure CNI Overlay.
-            azure.AzCli2(
+            azure.AzCli(
                 "Create AKS cluster",
                 """
 az extension add --name aks-preview --version 20.0.0b6 --allow-preview true --upgrade --yes
@@ -140,7 +140,7 @@ az aks create \\
     $EXTRA_ARGS
 """)
             # runner nodepool (kperf runners).
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER_NAME,
                 "$(RUN_ID)",
                 SUBSCRIPTION_ID,
@@ -150,7 +150,7 @@ az aks create \\
                     count = 5
                 })
             # userpool (workload pods).
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER_NAME,
                 "$(RUN_ID)",
                 SUBSCRIPTION_ID,
@@ -159,31 +159,31 @@ az aks create \\
                     sku = config.userPoolSku
                     count = 100
                 })
-            azure.GetCredentials2(
+            azure.GetCredentials(
                 CLUSTER_NAME,
                 "$(RUN_ID)",
                 SUBSCRIPTION_ID)
             # The service connection needs AKS RBAC Cluster Admin access for the benchmarks.
-            azure.AzCli2(
+            azure.AzCli(
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli")
-            health.ValidateWorkloadHealth2(
+            health.ValidateWorkloadHealth(
                 kind="*",
                 namespace="kube-system")
-            health.ValidateCoreDNS2()
-            health.ValidateMetricsServer2()
-            health.ValidateKonnectivityAgent2()
-            health.ValidateAzureCNS2()
-            health.ValidateCloudNodeManager2()
-            health.ValidateCsiNode2("managed-csi")
-            health.ValidateCsiNode2("azurefile-csi")
-            health.ValidateClusterIPService2()
+            health.ValidateCoreDNS()
+            health.ValidateMetricsServer()
+            health.ValidateKonnectivityAgent()
+            health.ValidateAzureCNS()
+            health.ValidateCloudNodeManager()
+            health.ValidateCsiNode("managed-csi")
+            health.ValidateCsiNode("azurefile-csi")
+            health.ValidateClusterIPService()
             # Run kperf performance workloads.
             kperf.InstallRunkperf("ghcr.io/azure/kperf:0.3.7")
             # Expand each scenario into setup, ingest, run, fetch, and cleanup steps.
             *[step for name, s in WORKLOADS for step in [
                 # preApply (scenario6): apply loggers, wait Ready.
-                azure.AzCli2(
+                azure.AzCli(
                     "Setup scenario state (${name})",
                     """
 set -euo pipefail
@@ -193,7 +193,7 @@ if [ -n "${s.preApply}" ]; then
   kubectl -n "${s.preApplyNamespace}" wait --for=condition=Ready pod -l app=kperf-logger --timeout=120s
 fi
 """)
-                kperf.RunKperfDataIngest2(
+                kperf.RunKperfDataIngest(
                     "cm",
                     "kperf",
                     s.name,
@@ -203,16 +203,16 @@ fi
                     size=s.size,
                     groupSize=50,
                     batchSize=s.count)
-                kperf.RunKperfRunnerGroup2(
+                kperf.RunKperfRunnerGroup(
                     "ghcr.io/xinweiwei24/kperf:20260709-pause",
                     "file://$(Pipeline.Workspace)/s/${s.manifest}",
                     affinity="agentpool=runner")
-                kperf.FetchKperfRunnerGroupResult2(
+                kperf.FetchKperfRunnerGroupResult(
                     displayName="Fetch kperf runner group result (${name})",
                     resultPath="/tmp/kperf-result-${name}.json",
                     initialDelaySeconds=300)
                 # Delete the namespace before the next scenario recreates it.
-                azure.AzCli2(
+                azure.AzCli(
                     "Cleanup scenario state (${name})",
                     """
 set -euo pipefail
@@ -223,19 +223,19 @@ kubectl delete namespace kperf --ignore-not-found --wait=true --timeout=15m
                     continueOnError=True)
             ]]
             # Run health checks after all scenarios complete.
-            health.ValidateWorkloadHealth2(
+            health.ValidateWorkloadHealth(
                 kind="*",
                 namespace="kube-system")
-            health.ValidateCoreDNS2()
-            health.ValidateMetricsServer2()
-            health.ValidateKonnectivityAgent2()
-            health.ValidateAzureCNS2()
-            health.ValidateCloudNodeManager2()
-            health.ValidateCsiNode2("managed-csi")
-            health.ValidateCsiNode2("azurefile-csi")
-            health.ValidateClusterIPService2()
+            health.ValidateCoreDNS()
+            health.ValidateMetricsServer()
+            health.ValidateKonnectivityAgent()
+            health.ValidateAzureCNS()
+            health.ValidateCloudNodeManager()
+            health.ValidateCsiNode("managed-csi")
+            health.ValidateCsiNode("azurefile-csi")
+            health.ValidateClusterIPService()
             # Always tear down the resource group at the end.
-            azure.DeleteResourceGroup2(
+            azure.DeleteResourceGroup(
                 "$(RUN_ID)",
                 SUBSCRIPTION_ID,
                 condition="always()")

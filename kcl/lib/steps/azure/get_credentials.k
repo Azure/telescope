@@ -1,17 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-GetCredentials = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, file: str = "" -> steps.Step {
-    GetCredentials2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        file = file,
-        serviceConnection = serviceConnection
-    )
-}
-
-GetCredentials2 = lambda \
+GetCredentials = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -25,5 +15,5 @@ az aks get-credentials \\
   --subscription "${subscription}" \\
   --overwrite-existing"""
     script += " \\\n  -f ${file}\n" if file else "\n"
-    AzCli(serviceConnection, "Get credentials for ${cluster}", script)
+    AzCli("Get credentials for ${cluster}", script, serviceConnection = serviceConnection)
 }

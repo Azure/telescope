@@ -37,7 +37,7 @@ output = ap.Pipeline {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             }
-            alluxio.RecordRunConfiguration2(
+            alluxio.RecordRunConfiguration(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 ALLUXIO_IMAGE_REPOSITORY
@@ -51,12 +51,12 @@ output = ap.Pipeline {
                 WORK_DIR
                 RESULT_DIR
             )
-            azure.CreateResourceGroup2(
+            azure.CreateResourceGroup(
                 RESOURCE_GROUP
                 LOCATION
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli2(
+            azure.AzCli(
                 "Create cluster"
                 """
 az aks create \\
@@ -80,7 +80,7 @@ az aks create \\
 """
             )
             # Separate worker/client nodes prevent the load generator competing with Alluxio.
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
@@ -91,7 +91,7 @@ az aks create \\
                     taintPrefix = "alluxio"
                 }
             )
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
@@ -102,22 +102,22 @@ az aks create \\
                     taintPrefix = "warp"
                 }
             )
-            azure.GetCredentials2(
+            azure.GetCredentials(
                 CLUSTER
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
             )
-            azure.AzCli2(
+            azure.AzCli(
                 "Convert kubeconfig to Entra ID login"
                 'kubelogin convert-kubeconfig -l azurecli'
             )
-            alluxio.ConfigureImagePullAccess2(
+            alluxio.ConfigureImagePullAccess(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.SeedWarpDataset2(
+            alluxio.SeedWarpDataset(
                 const.DEFAULT_SUBSCRIPTION_ID
                 RESOURCE_GROUP
                 CLUSTER
@@ -127,7 +127,7 @@ az aks create \\
                 RESULT_DIR
                 CHECKS_DIR
             )
-            alluxio.InstallOperator2(
+            alluxio.InstallOperator(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
                 OPERATOR_IMAGE_REPOSITORY
@@ -135,14 +135,14 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.CreateAlluxioCluster2(
+            alluxio.CreateAlluxioCluster(
                 ALLUXIO_IMAGE_REPOSITORY
                 "${CHECKS_DIR}/cluster.yaml"
                 "${CHECKS_DIR}/license.yaml"
                 WORK_DIR
                 RESULT_DIR
             )
-            alluxio.MountBlobStorage2(
+            alluxio.MountBlobStorage(
                 STORAGE_ACCOUNT
                 "warp-data"
                 "BLOB_SAS"
@@ -151,7 +151,7 @@ az aks create \\
                 WORK_DIR
                 RESULT_DIR
             )
-            azure.AzCli2(
+            azure.AzCli(
                 "Create the dedicated Warp client"
                 alluxio.ShellSetup(WORK_DIR, RESULT_DIR) + """
 kubectl create --dry-run=server --validate=strict -f "${CHECKS_DIR}/client.yaml" > /dev/null
@@ -163,23 +163,23 @@ kubectl exec -n alx-ns warp-client -c warp \\
                 stepName = "alluxio_warp_client"
             )
             common.RecordCurrentTime("BENCHMARK_START_TIME")
-            alluxio.RunColdWarpGet2(
+            alluxio.RunColdWarpGet(
                 WORK_DIR
                 RESULT_DIR
                 CHECKS_DIR
             )
-            alluxio.PreloadAlluxioDataset2(
+            alluxio.PreloadAlluxioDataset(
                 WORK_DIR
                 RESULT_DIR
                 CHECKS_DIR
             )
-            alluxio.RunWarmWarpGet2(
+            alluxio.RunWarmWarpGet(
                 WORK_DIR
                 RESULT_DIR
                 CHECKS_DIR
             )
             common.RecordCurrentTime("BENCHMARK_END_TIME")
-            alluxio.CollectDiagnostics2(
+            alluxio.CollectDiagnostics(
                 WORK_DIR
                 RESULT_DIR
             )
@@ -192,7 +192,7 @@ kubectl exec -n alx-ns warp-client -c warp \\
                     artifact = "alluxio-warp-$(System.JobAttempt)"
                 }
             }
-            azure.DeleteResourceGroup2(
+            azure.DeleteResourceGroup(
                 RESOURCE_GROUP
                 const.DEFAULT_SUBSCRIPTION_ID
                 condition = "and(always(), eq(variables['SHOULD_CLEAN_UP_RESOURCE_GROUP'], 'true'))"

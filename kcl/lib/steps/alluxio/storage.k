@@ -2,21 +2,7 @@ import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
 
-SeedWarpDataset = lambda serviceConnection: str, subscription: str, resourceGroup: str, cluster: str, location: str, storageAccount: str, workDir: str, resultDir: str, checksDir: str -> steps.Step {
-    SeedWarpDataset2(
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        cluster = cluster,
-        location = location,
-        storageAccount = storageAccount,
-        workDir = workDir,
-        resultDir = resultDir,
-        checksDir = checksDir,
-        serviceConnection = serviceConnection
-    )
-}
-
-SeedWarpDataset2 = lambda \
+SeedWarpDataset = lambda \
     subscription: str, \
     resourceGroup: str, \
     cluster: str, \
@@ -28,7 +14,6 @@ SeedWarpDataset2 = lambda \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Create Blob storage and seed ${OBJECT_COUNT} objects"
         ShellSetup(workDir, resultDir) + SecretCommands(workDir) + """
 cluster_info="$(az aks show \\
@@ -88,6 +73,7 @@ jq -n \\
     '$ARGS.named + {object_count: ${OBJECT_COUNT}, object_bytes: ${OBJECT_SIZE_BYTES}, total_bytes: ${OBJECT_COUNT * OBJECT_SIZE_BYTES}}' \\
     > "${resultDir}/dataset.json"
 """
-        stepName = "alluxio_dataset"
+        stepName = "alluxio_dataset",
+        serviceConnection = serviceConnection
     )
 }

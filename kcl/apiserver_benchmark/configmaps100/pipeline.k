@@ -48,19 +48,19 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 task = "KubeloginInstaller@0"
                 displayName = "Install kubelogin"
             },
-            azure.Login2(
+            azure.Login(
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
-            azure.CreateResourceGroup2(
+            azure.CreateResourceGroup(
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
-            azure.AzCli2(
+            azure.AzCli(
                 "Create cluster",
                 createClusterScript),
-            azure.GetCredentials2(
+            azure.GetCredentials(
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -69,7 +69,7 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 displayName = "Convert kubeconfig for Azure CLI login"
                 script = 'kubelogin convert-kubeconfig -l azurecli --kubeconfig "${KUBECONFIG_PATH}"'
             },
-            azure.CreateNodePool2(
+            azure.CreateNodePool(
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -79,25 +79,25 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                     count = 3
                 }),
             kperf.InstallRunkperf(RUNNER_IMAGE),
-            kperf.RunKperfBenchmark2(
+            kperf.RunKperfBenchmark(
                 "list_configmaps",
                 BENCHMARK_ARGS,
                 flowcontrol,
                 KUBECONFIG_PATH,
                 RUNNER_IMAGE,
                 RESULT_PATH),
-            kperf.CollectKperfResult2(
+            kperf.CollectKperfResult(
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 CLUSTER,
                 BENCHMARK_ARGS,
                 flowcontrol,
                 inputPath = RESULT_PATH),
-            common.UploadResult2(
+            common.UploadResult(
                 const.DEFAULT_STORAGE_ACCOUNT,
                 const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                 const.DEFAULT_STORAGE_CONTAINER),
-            azure.DeleteResourceGroup2(
+            azure.DeleteResourceGroup(
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

@@ -114,26 +114,7 @@ POSIX_BENCHMARK = RecordedBenchmark {
     clientImage = "telescope.azurecr.io/elbencho:v3.0-37"
 }
 
-RecordRunConfiguration = lambda serviceConnection: str, registryName: str, registrySubscription: str, alluxioImage: str, operatorImage: str, operatorChart: str, subscription: str, resourceGroup: str, cluster: str, location: str, storageAccount: str, workDir: str, resultDir: str, benchmark: RecordedBenchmark = WARP_BENCHMARK -> steps.Step {
-    RecordRunConfiguration2(
-        registryName = registryName,
-        registrySubscription = registrySubscription,
-        alluxioImage = alluxioImage,
-        operatorImage = operatorImage,
-        operatorChart = operatorChart,
-        subscription = subscription,
-        resourceGroup = resourceGroup,
-        cluster = cluster,
-        location = location,
-        storageAccount = storageAccount,
-        workDir = workDir,
-        resultDir = resultDir,
-        benchmark = benchmark,
-        serviceConnection = serviceConnection
-    )
-}
-
-RecordRunConfiguration2 = lambda \
+RecordRunConfiguration = lambda \
     registryName: str, \
     registrySubscription: str, \
     alluxioImage: str, \
@@ -160,7 +141,6 @@ client_digest="$(az acr repository show \\
 images="$(jq --arg image "${benchmark.clientImage}" --arg digest "$client_digest" '. + {($image): $digest}' <<< "$images")"
 """ if benchmark.clientImage else ""
     azure.AzCli(
-        serviceConnection
         "Record run configuration and image digests"
         ShellSetup(workDir, resultDir) + """
 alluxio_image="${alluxioImage}"
@@ -199,6 +179,7 @@ jq -n \\
         worker_nodes: {count: ${benchmark.nodePools.worker.pool.count}, sku: "${benchmark.nodePools.worker.pool.sku}", max_egress_mbps_per_vm: ${benchmark.nodePools.worker.maxEgressMbpsPerVm}},
         client_nodes: {count: ${benchmark.nodePools.client.pool.count}, sku: "${benchmark.nodePools.client.pool.sku}", max_egress_mbps_per_vm: ${benchmark.nodePools.client.maxEgressMbpsPerVm}}
     }' > "${resultDir}/configuration.json"
-"""
+""",
+        serviceConnection = serviceConnection
     )
 }

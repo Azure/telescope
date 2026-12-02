@@ -43,7 +43,6 @@ wait_until() {
 # k8s-extension CLI extensions, which only this step uses, are written to the result directory.
 EnableDacs = lambda subscription: str, resourceGroup: str, cluster: str, manifest: str, workDir: str, resultDir: str, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Enable DACS and create the cache"
         PosixShellSetup(workDir, resultDir) + PHASES_WAIT_SHELL + """
 dacs_prereq_ready() {
@@ -115,7 +114,8 @@ kubectl create -f "${workDir}/dacs-cache.yaml"
 # 900 s covers pulling the server image on fresh nodes.
 wait_until 900 "exactly ${POSIX_CACHE_COUNT} bench-cache- servers to be Ready" dacs_servers_ready
 """
-        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES
+        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES,
+        serviceConnection = serviceConnection
     )
 }
 
@@ -271,7 +271,6 @@ recreate_fuse_clients "${clientsManifest}" "${elbenchoImage}"
 # listed (start_fuse_clients).
 PrepareAlluxioFuseClients = lambda manifest: str, elbenchoImage: str, workDir: str, resultDir: str, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Start the elbencho pods on the Alluxio FUSE mount"
         PosixShellSetup(workDir, resultDir) + POSIX_RUNTIME_SHELL + PHASES_WAIT_SHELL + FUSE_CLIENTS_SHELL + """
 # The FUSE pods started with the cluster, before /posix was mounted, and each learns of the new mount point from
@@ -282,6 +281,7 @@ PrepareAlluxioFuseClients = lambda manifest: str, elbenchoImage: str, workDir: s
 restart_fuse_pods
 start_fuse_clients "${manifest}" "${elbenchoImage}"
 """
-        stepName = "alluxio_fuse_clients"
+        stepName = "alluxio_fuse_clients",
+        serviceConnection = serviceConnection
     )
 }

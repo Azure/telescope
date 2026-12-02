@@ -527,7 +527,6 @@ mount_posix_volume() {
 # Needs the cluster, the namespace and the node pools to exist.
 GeneratePosixDatasets = lambda subscription: str, resourceGroup: str, location: str, account: str, container: str, elbenchoImage: str, workDir: str, resultDir: str, checksDir: str, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Create the Blob data set for the POSIX reads"
         PosixShellSetup(workDir, resultDir) + SecretCommands(workDir) + BLOB_SAS_SHELL + """
 redact() {
@@ -762,7 +761,8 @@ jq -n \\
     > "${resultDir}/dataset.json"
 """
         stepName = "posix_dataset"
-        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES
+        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES,
+        serviceConnection = serviceConnection
     )
 }
 
@@ -996,7 +996,6 @@ jq -en --argjson got "$hot_index" --argjson want '${hotIndexWant}' '$got == $wan
 : > "$POSIX_RESULT/counters-${side}.jsonl"
 """ if cache else "")
     azure.AzCli(
-        serviceConnection
         ("Run the POSIX warm-up and hot reads on " if part == "hot" else "Run the POSIX cold, concurrent and re-read scenarios on " if len(reread) > 0 else "Run the POSIX cold and concurrent reads on ") + {bf2 = "BlobFuse2", dacs = "BlobFuse2 with DACS", alluxio = "Alluxio FUSE"}[side]
         PosixShellSetup(workDir, resultDir) + POSIX_RUNTIME_SHELL + """
 # The data set's file paths whose names start with a prefix, space-separated (names have no spaces), failing
@@ -1098,6 +1097,7 @@ for rep in $(seq 1 ${POSIX_REPS}); do
 done
 """ + rereadShell)
         stepName = "posix_${side}_${part}"
-        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES
+        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES,
+        serviceConnection = serviceConnection
     )
 }

@@ -25,22 +25,6 @@ KEY_VAULT_RESOURCE_ID=$(az keyvault show \\
 # GrantKeyVaultKmsAccess grants key data access and vault management access for CMK with infrastructure encryption.
 # Vault role assignments outlive the identity; pair this with RevokeKeyVaultKmsAccess.
 GrantKeyVaultKmsAccess = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    keyId: str, \
-    principalId: str, \
-    condition: str = Undefined \
-    -> steps.Step {
-    GrantKeyVaultKmsAccess2(
-        subscription = subscription,
-        keyId = keyId,
-        principalId = principalId,
-        condition = condition,
-        serviceConnection = serviceConnection
-    )
-}
-
-GrantKeyVaultKmsAccess2 = lambda \
     subscription: str, \
     keyId: str, \
     principalId: str, \
@@ -57,27 +41,11 @@ for role in "Key Vault Crypto User" "Key Vault Contributor"; do
     --scope "$KEY_VAULT_RESOURCE_ID"
 done
 """
-    AzCli(serviceConnection, "Grant Key Vault access for KMS", script, condition = condition)
+    AzCli("Grant Key Vault access for KMS", script, condition = condition, serviceConnection = serviceConnection)
 }
 
 # RevokeKeyVaultKmsAccess removes both vault role assignments created by GrantKeyVaultKmsAccess.
 RevokeKeyVaultKmsAccess = lambda \
-    serviceConnection: str, \
-    subscription: str, \
-    keyId: str, \
-    principalId: str, \
-    condition: str = Undefined \
-    -> steps.Step {
-    RevokeKeyVaultKmsAccess2(
-        subscription = subscription,
-        keyId = keyId,
-        principalId = principalId,
-        condition = condition,
-        serviceConnection = serviceConnection
-    )
-}
-
-RevokeKeyVaultKmsAccess2 = lambda \
     subscription: str, \
     keyId: str, \
     principalId: str, \
@@ -93,5 +61,5 @@ for role in "Key Vault Crypto User" "Key Vault Contributor"; do
     --scope "$KEY_VAULT_RESOURCE_ID"
 done
 """
-    AzCli(serviceConnection, "Revoke Key Vault access for KMS", script, condition = condition)
+    AzCli("Revoke Key Vault access for KMS", script, condition = condition, serviceConnection = serviceConnection)
 }

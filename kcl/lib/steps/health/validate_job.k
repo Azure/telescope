@@ -7,22 +7,6 @@ import lib.steps.azure
 # Requires kubectl on the agent and a kubeconfig already in place (e.g. via
 # GetCredentials).
 ValidateJobRunning = lambda \
-    serviceConnection: str, \
-    name: str, \
-    namespace: str = "default", \
-    displayName: str = "", \
-    continueOnError: bool = True \
-    -> steps.Step {
-    ValidateJobRunning2(
-        name = name,
-        namespace = namespace,
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateJobRunning2 = lambda \
     name: str, \
     namespace: str = "default", \
     displayName: str = "", \
@@ -62,29 +46,13 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "job ${namespace}/${name} is running"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }
 
 # ValidateJobCompleted validates that a Kubernetes Job has completed
 # successfully: .status.succeeded >= .spec.completions AND
 # .status.conditions[type=Complete].status == "True".
 ValidateJobCompleted = lambda \
-    serviceConnection: str, \
-    name: str, \
-    namespace: str = "default", \
-    displayName: str = "", \
-    continueOnError: bool = True \
-    -> steps.Step {
-    ValidateJobCompleted2(
-        name = name,
-        namespace = namespace,
-        displayName = displayName,
-        continueOnError = continueOnError,
-        serviceConnection = serviceConnection
-    )
-}
-
-ValidateJobCompleted2 = lambda \
     name: str, \
     namespace: str = "default", \
     displayName: str = "", \
@@ -131,5 +99,5 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "job ${namespace}/${name} completed successfully"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

@@ -2,19 +2,7 @@ import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
 
-InstallOperator = lambda serviceConnection: str, registryName: str, registrySubscription: str, operatorImage: str, operatorChart: str, workDir: str, resultDir: str -> steps.Step {
-    InstallOperator2(
-        registryName = registryName,
-        registrySubscription = registrySubscription,
-        operatorImage = operatorImage,
-        operatorChart = operatorChart,
-        workDir = workDir,
-        resultDir = resultDir,
-        serviceConnection = serviceConnection
-    )
-}
-
-InstallOperator2 = lambda \
+InstallOperator = lambda \
     registryName: str, \
     registrySubscription: str, \
     operatorImage: str, \
@@ -24,7 +12,6 @@ InstallOperator2 = lambda \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Install the Alluxio operator"
         ShellSetup(workDir, resultDir) + SecretCommands(workDir) + """
 login_server="$(az acr show --name "${registryName}" --subscription "${registrySubscription}" | jq -er '.loginServer')"
@@ -51,22 +38,12 @@ for crd in alluxioclusters licenses underfilesystems; do
         "crd/$crd.k8s-operator.alluxio.com" --timeout=120s
 done
 """
-        stepName = "alluxio_operator"
-    )
-}
-
-CreateAlluxioCluster = lambda serviceConnection: str, alluxioImage: str, manifest: str, licenseManifest: str, workDir: str, resultDir: str -> steps.Step {
-    CreateAlluxioCluster2(
-        alluxioImage = alluxioImage,
-        manifest = manifest,
-        licenseManifest = licenseManifest,
-        workDir = workDir,
-        resultDir = resultDir,
+        stepName = "alluxio_operator",
         serviceConnection = serviceConnection
     )
 }
 
-CreateAlluxioCluster2 = lambda \
+CreateAlluxioCluster = lambda \
     alluxioImage: str, \
     manifest: str, \
     licenseManifest: str, \
@@ -75,7 +52,6 @@ CreateAlluxioCluster2 = lambda \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Create Alluxio and apply the deployment license"
         ShellSetup(workDir, resultDir) + ResourceCommands(workDir) + REDACT_OUTPUT + """
 require_secret ALLUXIO_LICENSE_STRING
@@ -98,24 +74,12 @@ for pod in alluxio-coordinator-0 alluxio-worker-0; do
 done
 """
         stepName = "alluxio_cluster"
-        env = {ALLUXIO_LICENSE_STRING = "$(ALLUXIO_LICENSE_STRING)"}
-    )
-}
-
-MountBlobStorage = lambda serviceConnection: str, storageAccount: str, container: str, sasVariable: str, mountPath: str, manifest: str, workDir: str, resultDir: str -> steps.Step {
-    MountBlobStorage2(
-        storageAccount = storageAccount,
-        container = container,
-        sasVariable = sasVariable,
-        mountPath = mountPath,
-        manifest = manifest,
-        workDir = workDir,
-        resultDir = resultDir,
+        env = {ALLUXIO_LICENSE_STRING = "$(ALLUXIO_LICENSE_STRING)"},
         serviceConnection = serviceConnection
     )
 }
 
-MountBlobStorage2 = lambda \
+MountBlobStorage = lambda \
     storageAccount: str, \
     container: str, \
     sasVariable: str, \
@@ -128,7 +92,6 @@ MountBlobStorage2 = lambda \
     # The UFS resource is named after the mount path: /blob becomes alluxio-blob.
     ufsName = "alluxio" + mountPath.replace("/", "-")
     azure.AzCli(
-        serviceConnection
         "Mount Azure Blob at ${mountPath}"
         ShellSetup(workDir, resultDir) + ResourceCommands(workDir) + REDACT_OUTPUT + """
 require_secret BLOB_SAS
@@ -149,6 +112,7 @@ kubectl exec -n alx-ns alluxio-coordinator-0 \\
 """
         stepName = "alluxio_mount" + mountPath.replace("/", "_")
         # Mapped to BLOB_SAS so the script and redact() handle every mount's token alike.
-        env = {BLOB_SAS = "$(${sasVariable})"}
+        env = {BLOB_SAS = "$(${sasVariable})"},
+        serviceConnection = serviceConnection
     )
 }

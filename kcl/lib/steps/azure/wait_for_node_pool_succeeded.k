@@ -1,17 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-WaitForNodePoolSucceeded = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, poolName: str -> steps.Step {
-    WaitForNodePoolSucceeded2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        poolName = poolName,
-        serviceConnection = serviceConnection
-    )
-}
-
-WaitForNodePoolSucceeded2 = lambda \
+WaitForNodePoolSucceeded = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -40,7 +30,7 @@ while true; do
   sleep 30
 done
 """
-    AzCli(serviceConnection, "Wait for node pool ${poolName} to succeed", script)
+    AzCli("Wait for node pool ${poolName} to succeed", script, serviceConnection = serviceConnection)
 }
 
 # WaitForPoolNodesReady waits until at least readyThreshold of pool.count nodes
@@ -48,18 +38,7 @@ done
 # nodes). Callers are expected to have already gated on
 # provisioningState=Succeeded (e.g. via WaitForNodePoolSucceeded) and run
 # GetCredentials so kubectl is configured.
-WaitForPoolNodesReady = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, pool: NodePool, readyThreshold: float = 1.0 -> steps.Step {
-    WaitForPoolNodesReady2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        pool = pool,
-        readyThreshold = readyThreshold,
-        serviceConnection = serviceConnection
-    )
-}
-
-WaitForPoolNodesReady2 = lambda \
+WaitForPoolNodesReady = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \

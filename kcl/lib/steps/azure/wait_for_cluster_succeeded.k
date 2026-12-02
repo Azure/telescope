@@ -1,16 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
-WaitForClusterSucceeded = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str -> steps.Step {
-    WaitForClusterSucceeded2(
-        cluster = cluster,
-        resourceGroup = resourceGroup,
-        subscription = subscription,
-        serviceConnection = serviceConnection
-    )
-}
-
-WaitForClusterSucceeded2 = lambda \
+WaitForClusterSucceeded = lambda \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -37,5 +28,5 @@ while true; do
   sleep 30
 done
 """
-    AzCli(serviceConnection, "Wait for cluster to succeed", script)
+    AzCli("Wait for cluster to succeed", script, serviceConnection = serviceConnection)
 }
