@@ -330,13 +330,17 @@ def concurrent_summary($reps; $clients; $client_bytes):
   + ($input | hot_egress_summary);
 
 # Input: {first, second, side, counters, blob_bytes_by_rep}. first and second are parse_elbencho results of
-# two reads of the same file; side ("alluxio", "bf2" or "dacs") is required. For the Alluxio side counters is
+# two reads of the same file, each with the start and end of its index line (the pod-side UTC times taken
+# right around the elbencho command); side ("alluxio", "bf2" or "dacs") is required. For the Alluxio side counters is
 # required: {before, between, after}, Prometheus text snapshots (as for counter_delta) taken before the first
 # read, between the reads and after the second, containing the Alluxio UFS counter; a missing counters object,
 # snapshot or counter fails. Other sides have no Alluxio counters and report null UFS bytes. blob_bytes_by_rep,
 # from concurrent_summary, is optional; with it the Blob bytes of the side's scenario "29" reps 1 and 2 are
 # reported (the reads are indexed per side as separate egress groups, at least 70 s apart). Reports the MiB/s of
 # both reads and the Alluxio UFS bytes each one caused; the second should be near 0.
+# It also reports each read's wall seconds, end minus start, in whole seconds. elbencho opens the file before
+# its timer starts, so its MiB/s leaves out the time spent in open(). BlobFuse2's file_cache mode, the Blob CSI
+# driver's default, downloads the whole file in open(); the wall seconds include that download.
 def reread_summary:
   . as $input
   | (["alluxio", "bf2", "dacs"] | any(. == $input.side)) as $known
@@ -355,9 +359,14 @@ def reread_summary:
       else ([$input.blob_bytes_by_rep[] | select(.side == $input.side and .scenario == "29" and .rep == $rep) | .blob_bytes][0])
         | if . == null then failed("no Blob bytes for \($input.side) re-read \($rep)") else . end
       end;
+    def wall_seconds($read):
+      (($read.end | epoch) - ($read.start | epoch))
+      | if . < 0 then failed("re-read of \($input.side) ends before it starts: \($read.start) to \($read.end)") else . end;
     {
       first_mebibytes_per_second: $input.first.mebibytes_per_second,
       second_mebibytes_per_second: $input.second.mebibytes_per_second,
+      first_wall_seconds: wall_seconds($input.first),
+      second_wall_seconds: wall_seconds($input.second),
       first_alluxio_ufs_bytes: ufs("before"; "between"),
       second_alluxio_ufs_bytes: ufs("between"; "after"),
       first_blob_bytes: blob(1),

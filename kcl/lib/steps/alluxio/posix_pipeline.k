@@ -127,8 +127,8 @@ SummarizePosixRead = lambda subscription: str, resourceGroup: str, cluster: str,
     measured = json.encode([{"scenario": measuredScenario.id, "sides": sorted(measuredScenario.sides)} for measuredScenario in POSIX_SCENARIOS if measuredScenario.group in ["hot", "cold"]])
     # Every side of the benchmark, sorted; the index and the measured runs must hold exactly these.
     sides = json.encode(sorted({side: True for scenario in POSIX_SCENARIOS for side in scenario.sides}))
-    # One re-read summary per side: the two reads of the scenario, and on Alluxio the worker counter snapshots
-    # taken before, between and after them.
+    # One re-read summary per side: the two reads of the scenario with the pod-side times of their index lines,
+    # and on Alluxio the worker counter snapshots taken before, between and after them.
     rereadOf = lambda side: str -> str {
         counterArgs = "".join(["    --rawfile ${snapshot} \"$POSIX_RESULT/counters-${side}-${reread[0].id}-${snapshot}.prom\" \\\n" for snapshot in ["before", "between", "after"]]) if side == "alluxio" else ""
         counterField = " + {counters: {before: $before, between: $between, after: $after}}" if side == "alluxio" else ""
@@ -138,7 +138,7 @@ SummarizePosixRead = lambda subscription: str, resourceGroup: str, cluster: str,
 ${counterArgs}    'include "checks";
     def reread_result($rep):
         [$runs[] | select(.scenario == "${reread[0].id}" and .rep == $rep)]
-        | if length == 1 then .[0].result else failed("expected one ${side} re-read \\($rep), found \\(length)") end;
+        | if length == 1 then .[0].result + {start: .[0].start, "end": .[0].end} else failed("expected one ${side} re-read \\($rep), found \\(length)") end;
     {side: "${side}", first: reread_result(1), second: reread_result(2), blob_bytes_by_rep: $concurrent[0].blob_bytes_by_rep}${counterField}
     | {side} + reread_summary' \\
     >> "$POSIX_WORK/reread.jsonl" || fail "could not summarize the ${side} re-reads"
