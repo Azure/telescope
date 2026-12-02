@@ -1,11 +1,9 @@
 import asyncio
 import json
-import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from azure.core.credentials import AccessToken
@@ -173,25 +171,22 @@ class ProvisionTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.volumes_file = Path(directory.name) / "volumes.tsv"
 
-    def provision(self, volume_total, volume_target_total):
-        """`volume_total` is what kubectl prints for the ConfigMap's volumeTotal."""
+    def provision(self, volume_total):
         arguments = provision.parse_arguments(
             [
                 f"--cluster-id={CLUSTER_ID}",
-                f"--volume-target-total={volume_target_total}",
+                f"--volume-total={volume_total}",
                 f"--volumes-file={self.volumes_file}",
             ]
         )
-        kubectl = subprocess.CompletedProcess([], 0, stdout=str(volume_total))
-        with mock.patch("subprocess.run", return_value=kubectl):
-            asyncio.run(
-                provision.provision(
-                    arguments,
-                    FakeCredential(),
-                    self.rate_limit_policy,
-                    transport=self.arm,
-                )
+        asyncio.run(
+            provision.provision(
+                arguments,
+                FakeCredential(),
+                self.rate_limit_policy,
+                transport=self.arm,
             )
+        )
 
     def parents(self):
         return sorted(
@@ -204,7 +199,7 @@ class ProvisionTest(unittest.TestCase):
         return self.volumes_file.read_text().splitlines()
 
     def test_fresh_cluster_creates_parents_and_volumes(self):
-        self.provision(0, 150)
+        self.provision(150)
 
         self.assertEqual(self.arm.count("PUT", "/volumes/"), 150)
         self.assertEqual(self.arm.count("DELETE", "/volumes/"), 0)
@@ -231,40 +226,34 @@ class ProvisionTest(unittest.TestCase):
             "\tiqn.fake:vol-0049\tfake.portal:3260",
         )
 
-    def test_cluster_without_the_configmap_starts_at_index_zero(self):
-        # kubectl --ignore-not-found prints nothing for a missing ConfigMap.
-        self.provision("", 100)
-
-        lines = self.volume_lines()
-        self.assertEqual(len(lines), 100)
-        self.assertEqual(lines[0].split("\t")[0], "0")
-
-    def test_growing_adds_only_the_new_range(self):
-        self.provision(0, 150)
+    def test_larger_total_creates_only_the_missing_volumes(self):
+        self.provision(150)
         self.arm.calls.clear()
 
-        self.provision(150, 250)
+        self.provision(250)
 
         self.assertEqual(self.arm.count("PUT", "/volumes/"), 100)
         self.assertEqual(self.arm.count("PUT", "/volumegroups/vg-001"), 50)
         # The cluster, one SAN, three volume groups, 250 volumes.
         self.assertEqual(len(self.arm.resources), 1 + 1 + 3 + 250)
-        self.assertEqual(len(self.volume_lines()), 100)
+        self.assertEqual(len(self.volume_lines()), 250)
 
-    def test_range_crossing_a_san_boundary_starts_the_next_san(self):
+    def test_total_above_one_san_starts_the_next_san(self):
         next_san_id = SAN_ID.removesuffix("-00") + "-01"
 
         # A SAN holds 200 x 100 = 20,000 volumes.
-        self.provision(19_950, 20_050)
+        self.provision(20_050)
 
         self.assertEqual(
-            self.parents(),
-            [
-                SAN_ID,
-                f"{SAN_ID}/volumegroups/vg-199",
-                next_san_id,
-                f"{next_san_id}/volumegroups/vg-000",
-            ],
+            [parent for parent in self.parents() if "/volumegroups/" not in parent],
+            [SAN_ID, next_san_id],
+        )
+        # The volume groups and volumes of each SAN.
+        self.assertEqual(
+            self.arm.count("PUT", f"{SAN_ID}/volumegroups/"), 200 + 20_000
+        )
+        self.assertEqual(
+            self.arm.count("PUT", f"{next_san_id}/volumegroups/"), 1 + 50
         )
         self.assertEqual(
             self.volume_lines()[-1],
@@ -274,14 +263,12 @@ class ProvisionTest(unittest.TestCase):
             "\tiqn.fake:vol-0049\tfake.portal:3260",
         )
 
-    def test_rerun_after_a_failed_bind_keeps_volumes_that_already_exist(self):
-        # A run whose bind step failed leaves the volumes in ARM and volumeTotal
-        # unchanged, so the next run is given the same range again.
-        self.provision(0, 150)
+    def test_rerun_keeps_volumes_that_already_exist(self):
+        self.provision(150)
         self.volumes_file.unlink()
         self.arm.calls.clear()
 
-        self.provision(0, 150)
+        self.provision(150)
 
         self.assertEqual(self.arm.count("PUT", ""), 0)
         self.assertEqual(self.arm.count("DELETE", ""), 0)
@@ -291,7 +278,7 @@ class ProvisionTest(unittest.TestCase):
         failed = f"{GROUP_ID}/volumes/vol-0007"
         self.arm.fail_once.add(failed)
 
-        self.provision(0, 100)
+        self.provision(100)
 
         self.assertEqual(self.arm.count("DELETE", "/volumes/"), 1)
         self.assertEqual(self.arm.count("PUT", "/volumes/"), 101)
@@ -305,16 +292,10 @@ class ProvisionTest(unittest.TestCase):
         with self.assertRaisesRegex(
             RuntimeError, "failed to repair 1 volumes after 5 rounds"
         ):
-            self.provision(0, 100)
+            self.provision(100)
 
         # No volumes file, so the bind step has nothing to bind.
         self.assertFalse(self.volumes_file.exists())
-
-    def test_target_below_volume_total_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "shrinking is not supported"):
-            self.provision(150, 100)
-
-        self.assertEqual(self.arm.calls, [])
 
     def test_cluster_on_a_managed_virtual_network_is_rejected(self):
         self.arm.resources[CLUSTER_ID] = {
@@ -327,12 +308,12 @@ class ProvisionTest(unittest.TestCase):
         }
 
         with self.assertRaisesRegex(ValueError, "AKS-managed virtual network"):
-            self.provision(0, 100)
+            self.provision(100)
 
         self.assertEqual(self.arm.calls, [("GET", CLUSTER_ID)])
 
     def test_writes_take_write_slots_and_lists_take_list_slots(self):
-        self.provision(0, 100)
+        self.provision(100)
 
         # The SAN, the volume group and the volumes; none for the GETs.
         self.assertEqual(self.rate_limit_policy.write_limiter.slots, 1 + 1 + 100)
@@ -344,7 +325,7 @@ class ProvisionTest(unittest.TestCase):
     def test_retry_of_a_throttled_write_takes_another_write_slot(self):
         self.arm.throttle_once.add(f"{GROUP_ID}/volumes/vol-0007")
 
-        self.provision(0, 100)
+        self.provision(100)
 
         self.assertEqual(self.arm.count("PUT", "/volumes/"), 101)
         self.assertEqual(self.rate_limit_policy.write_limiter.slots, 1 + 1 + 101)
@@ -352,7 +333,7 @@ class ProvisionTest(unittest.TestCase):
     def test_retry_of_a_throttled_list_takes_another_list_slot(self):
         self.arm.throttle_once.add(f"{GROUP_ID}/volumes")
 
-        self.provision(0, 100)
+        self.provision(100)
 
         # Before the writes, the throttled attempt, and after the writes.
         self.assertEqual(self.rate_limit_policy.list_limiter.slots, 3)
@@ -360,17 +341,11 @@ class ProvisionTest(unittest.TestCase):
     def test_every_page_of_a_list_takes_a_list_slot(self):
         self.arm.page_size = 60
 
-        self.provision(0, 100)
+        self.provision(100)
 
         # One page before the writes, when the group is empty, and two after.
         self.assertEqual(self.rate_limit_policy.list_limiter.slots, 3)
         self.assertEqual(len(self.volume_lines()), 100)
-
-    def test_target_already_reached_writes_an_empty_volumes_file(self):
-        self.provision(150, 150)
-
-        self.assertEqual(self.arm.calls, [("GET", CLUSTER_ID)])
-        self.assertEqual(self.volumes_file.read_text(), "")
 
 
 if __name__ == "__main__":

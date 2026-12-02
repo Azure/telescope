@@ -274,29 +274,6 @@ jobs:
         set -exo pipefail
         kubelogin convert-kubeconfig -l azurecli
     displayName: Convert kubeconfig for Azure CLI login
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        scale_state=$(kubectl get configmap telescope-esan-static-scale \
-            --namespace kube-system \
-            --ignore-not-found \
-            --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
-        # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-        if [[ ! "${scale_state:-0 0}" =~ ^[0-9]+\ [0-9]+$ ]]; then
-            echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
-            exit 1
-        fi
-        read -r volume_total attached_total <<< "${scale_state:-0 0}"
-
-        # xtrace would print each logging command a second time.
-        set +x
-        echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
-        echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
-    displayName: Read scale state
   - bash: |
       python3 -m pip install \
           --disable-pip-version-check \
@@ -317,7 +294,7 @@ jobs:
         set -exo pipefail
         python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \
             --cluster-id "$(CLUSTER_ID)" \
-            --volume-target-total 1500 \
+            --volume-total 1500 \
             --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
     displayName: Provision Elastic SAN volumes
   - bash: |
@@ -333,22 +310,14 @@ jobs:
       scriptLocation: inlineScript
       inlineScript: |
         set -exo pipefail
-        # Written by the step above; volumes_file_line in provision.py describes the
-        # columns.
-        volumes_file="$(Agent.TempDirectory)/volumes.tsv"
-        if [[ ! -s "$volumes_file" ]]; then
-            echo "No new volumes to bind"
-            exit 0
-        fi
-
         # One trace line per command would bury the log under the per-volume loop.
         set +x
         # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
         rendered="$(Agent.TempDirectory)/rendered"
         mkdir "$rendered"
-        # Selects exactly the claims this run adds.
-        export generation="$(VOLUME_TOTAL)-to-1500"
         export index namespace name_suffix san_name volume_handle target_iqn target_portal
+        # volumes.tsv is written by the step above; volumes_file_line in provision.py
+        # describes its columns.
         while IFS=$'\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
             # The namespace goes first in its file, so one apply creates it before the
             # claims in it.
@@ -359,7 +328,7 @@ jobs:
                     > "$rendered/$namespace.yaml"
             fi
             envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
-        done < "$volumes_file"
+        done < "$(Agent.TempDirectory)/volumes.tsv"
 
         set -x
         # One kubectl per file, four at a time; four is untuned. kubectl prints one
@@ -376,7 +345,7 @@ jobs:
         # within a minute; an hour is an untuned allowance for 40,000.
         kubectl wait persistentvolumeclaims \
             --all-namespaces \
-            --selector "telescope-volume-generation=$generation" \
+            --selector telescope-workload=elastic-san-static-scale \
             --for=jsonpath='{.status.phase}'=Bound \
             --timeout=1h
     displayName: Bind PV/PVCs
@@ -386,25 +355,6 @@ jobs:
       echo "BIND_END_TIME: $TIMESTAMP"
       echo "##vso[task.setvariable variable=BIND_END_TIME]$TIMESTAMP"
     displayName: Record current time as BIND_END_TIME
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        kubectl create configmap telescope-esan-static-scale \
-            --namespace kube-system \
-            --from-literal volumeTotal="1500" \
-            --from-literal attachedTotal="$(ATTACHED_TOTAL)" \
-            --dry-run=client \
-            --output yaml \
-            | kubectl apply \
-                --server-side \
-                --force-conflicts \
-                --field-manager telescope-esan-static \
-                --filename -
-    displayName: Record scale state
 - job: attach_pod
   displayName: Attach Pods
   dependsOn:
@@ -459,29 +409,6 @@ jobs:
         set -exo pipefail
         kubelogin convert-kubeconfig -l azurecli
     displayName: Convert kubeconfig for Azure CLI login
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        scale_state=$(kubectl get configmap telescope-esan-static-scale \
-            --namespace kube-system \
-            --ignore-not-found \
-            --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
-        # No ConfigMap yet means nothing was provisioned here: both totals are 0.
-        if [[ ! "${scale_state:-0 0}" =~ ^[0-9]+\ [0-9]+$ ]]; then
-            echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
-            exit 1
-        fi
-        read -r volume_total attached_total <<< "${scale_state:-0 0}"
-
-        # xtrace would print each logging command a second time.
-        set +x
-        echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
-        echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
-    displayName: Read scale state
   - bash: |
       set -exo pipefail
       TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
@@ -495,25 +422,14 @@ jobs:
       scriptLocation: inlineScript
       inlineScript: |
         set -exo pipefail
-        if (( 1500 < $(ATTACHED_TOTAL) || 1500 > $(VOLUME_TOTAL) )); then
-            echo "FAILED ELASTIC SAN SCALE CHECK: attach target total 1500 must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
-            exit 1
-        fi
-        if (( 1500 == $(ATTACHED_TOTAL) )); then
-            echo "No new Pods to attach"
-            exit 0
-        fi
-
         # One trace line per command would bury the log under the per-volume loop.
         set +x
         # One file per namespace: up to 100 Deployments.
         rendered="$(Agent.TempDirectory)/rendered"
         mkdir "$rendered"
-        # Selects exactly the Deployments this run adds.
-        export generation="$(ATTACHED_TOTAL)-to-1500"
         export index namespace name_suffix BUSYBOX_IMAGE="mcr.microsoft.com/azurelinux/busybox:1.36"
-        # One Deployment per volume index in [attachedTotal, 1500).
-        for (( index = $(ATTACHED_TOTAL); index < 1500; index++ )); do
+        # One Deployment per volume index.
+        for (( index = 0; index < 1500; index++ )); do
             # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
             # volume group.
             printf -v name_suffix 'san-%03d-group-%03d-volume-%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
@@ -538,7 +454,7 @@ jobs:
         # hours is an untuned allowance for 40,000.
         kubectl wait deployments \
             --all-namespaces \
-            --selector "telescope-attach-generation=$generation" \
+            --selector telescope-workload=elastic-san-static-scale \
             --for=condition=Available \
             --timeout=2h
     displayName: Create Deployments and wait for Pod Ready
@@ -548,25 +464,6 @@ jobs:
       echo "ATTACH_END_TIME: $TIMESTAMP"
       echo "##vso[task.setvariable variable=ATTACH_END_TIME]$TIMESTAMP"
     displayName: Record current time as ATTACH_END_TIME
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        kubectl create configmap telescope-esan-static-scale \
-            --namespace kube-system \
-            --from-literal volumeTotal="$(VOLUME_TOTAL)" \
-            --from-literal attachedTotal="1500" \
-            --dry-run=client \
-            --output yaml \
-            | kubectl apply \
-                --server-side \
-                --force-conflicts \
-                --field-manager telescope-esan-static \
-                --filename -
-    displayName: Record scale state
 - job: cleanup_resource_group
   displayName: Delete AKS resource group
   dependsOn:

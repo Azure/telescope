@@ -7,7 +7,6 @@ metadata:
   labels:
     telescope-workload: elastic-san-static-scale
     telescope-volume-index: "${index}"
-    telescope-attach-generation: "${generation}"
 spec:
   replicas: 1
   revisionHistoryLimit: 0
@@ -24,7 +23,6 @@ spec:
       labels:
         telescope-workload: elastic-san-static-scale
         telescope-volume-index: "${index}"
-        telescope-attach-generation: "${generation}"
     spec:
       automountServiceAccountToken: false
       restartPolicy: Always

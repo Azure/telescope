@@ -46,49 +46,7 @@ prepareCluster = [
         const.DEFAULT_SERVICE_CONNECTION,
         "Convert kubeconfig for Azure CLI login",
         "kubelogin convert-kubeconfig -l azurecli")
-    azure.AzCli(
-        const.DEFAULT_SERVICE_CONNECTION,
-        "Read scale state",
-        """
-scale_state=$(kubectl get configmap telescope-esan-static-scale \\
-    --namespace kube-system \\
-    --ignore-not-found \\
-    --output jsonpath='{.data.volumeTotal} {.data.attachedTotal}')
-# No ConfigMap yet means nothing was provisioned here: both totals are 0.
-if [[ ! "\${scale_state:-0 0}" =~ ^[0-9]+\\ [0-9]+$ ]]; then
-    echo "FAILED ELASTIC SAN SCALE CHECK: ConfigMap kube-system/telescope-esan-static-scale holds '$scale_state' instead of volumeTotal and attachedTotal" >&2
-    exit 1
-fi
-read -r volume_total attached_total <<< "\${scale_state:-0 0}"
-
-# xtrace would print each logging command a second time.
-set +x
-echo "##vso[task.setvariable variable=VOLUME_TOTAL]$volume_total"
-echo "##vso[task.setvariable variable=ATTACHED_TOTAL]$attached_total"
-""")
 ]
-
-# The last step of a job: writes the totals the next run's prepareCluster
-# reads. It runs only if every step before it succeeded, so a failed run leaves
-# the totals as they were and can be queued again.
-recordScaleState = lambda volumeTotal: str, attachedTotal: str -> steps.Step {
-    azure.AzCli(
-        const.DEFAULT_SERVICE_CONNECTION,
-        "Record scale state",
-        """
-kubectl create configmap telescope-esan-static-scale \\
-    --namespace kube-system \\
-    --from-literal volumeTotal="${volumeTotal}" \\
-    --from-literal attachedTotal="${attachedTotal}" \\
-    --dry-run=client \\
-    --output yaml \\
-    | kubectl apply \\
-        --server-side \\
-        --force-conflicts \\
-        --field-manager telescope-esan-static \\
-        --filename -
-""")
-}
 
 # The Bash that applies every manifest file in `directory`, for the bind and
 # the attach step.

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Create the Elastic SAN volumes for one range of volume indexes.
+"""Create the Elastic SAN volumes of one AKS cluster.
 
-The range is [volumeTotal, --volume-target-total), where volumeTotal is read
-from the cluster's scale-state ConfigMap. For it this creates the SANs and
-volume groups that do not exist yet in the cluster's node resource group, open
-to the cluster's node subnets, drives every volume to Succeeded (deleting and
+For the volume indexes [0, --volume-total) this creates the SANs and volume
+groups that do not exist yet in the cluster's node resource group, open to the
+cluster's node subnets, drives every volume to Succeeded (deleting and
 recreating the ones ARM failed), and writes one line per volume to
---volumes-file for the pipeline's bind step. Volumes that already exist are
-left alone, so a failed run can be queued again with the same target.
+--volumes-file for the pipeline's bind step. Volumes that already exist and are
+Succeeded are left alone, so a failed run can be queued again.
 
 The rest of this pipeline is Bash in pipeline.k. This part is Python because
 tens of thousands of ARM calls have to run concurrently, be retried, and stay
@@ -22,7 +21,6 @@ import argparse
 import asyncio
 import hashlib
 import math
-import subprocess
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -117,31 +115,6 @@ class RateLimitPolicy(AsyncHTTPPolicy):
         return await self.next.send(request)
 
 
-def read_volume_total() -> int:
-    """How many volumes earlier runs provisioned: the first index of this run.
-
-    The pipeline's Record scale state step writes it to a ConfigMap after
-    every new PVC is Bound. kubectl reads it from its current context, which
-    the pipeline's earlier steps point at the cluster.
-    """
-    result = subprocess.run(
-        [
-            "kubectl",
-            "get",
-            "configmap",
-            "telescope-esan-static-scale",
-            "--namespace=kube-system",
-            "--ignore-not-found",
-            "--output=jsonpath={.data.volumeTotal}",
-        ],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    # No ConfigMap yet means nothing was provisioned here.
-    return int(result.stdout or 0)
-
-
 @dataclass
 class Cluster:
     uid: str
@@ -210,17 +183,15 @@ class Volume:
         return (*self.group_path, self.name)
 
 
-def plan_volumes(
-    cluster: Cluster, volume_total: int, volume_target_total: int
-) -> list[Volume]:
-    """One Volume per index in [volume_total, volume_target_total).
+def plan_volumes(cluster: Cluster, volume_total: int) -> list[Volume]:
+    """One Volume per index in [0, volume_total).
 
     Names depend only on the index, so every run maps an index to the same
     SAN, volume group and volume.
     """
     cluster_digest = hashlib.sha256(cluster.uid.encode()).hexdigest()[:8]
     volumes = []
-    for index in range(volume_total, volume_target_total):
+    for index in range(volume_total):
         san_index = index // VOLUMES_PER_SAN
         volumes.append(
             Volume(
@@ -444,12 +415,6 @@ async def provision(
     **client_options: object,
 ) -> None:
     """`client_options` go to both SDK clients; the tests pass a transport."""
-    volume_total = read_volume_total()
-    if args.volume_target_total < volume_total:
-        raise ValueError(
-            f"volume target total {args.volume_target_total} is below volumeTotal "
-            f"{volume_total}; shrinking is not supported"
-        )
     # /subscriptions/<subscription>/resourceGroups/<group>/providers
     # /Microsoft.ContainerService/managedClusters/<name>
     _, _, subscription_id, _, resource_group, *_, name = args.cluster_id.split("/")
@@ -469,7 +434,7 @@ async def provision(
         ) as sans,
     ):
         cluster = await read_cluster(aks, resource_group, name)
-        volumes = plan_volumes(cluster, volume_total, args.volume_target_total)
+        volumes = plan_volumes(cluster, args.volume_total)
         await ensure_parents(sans, cluster, volumes)
         await reconcile(sans, volumes)
     args.volumes_file.write_text(
@@ -483,16 +448,16 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--cluster-id", required=True, help="AKS ARM resource ID")
     parser.add_argument(
-        "--volume-target-total",
+        "--volume-total",
         type=int,
         required=True,
-        help="volume index to stop before",
+        help="how many volumes the cluster ends up with",
     )
     parser.add_argument(
         "--volumes-file",
         type=Path,
         required=True,
-        help="file to write, one line per volume of the range",
+        help="file to write, one line per volume",
     )
     return parser.parse_args(argv)
 

@@ -3,9 +3,9 @@
 Provisions 1,500 Azure Elastic SAN volumes on one AKS cluster and attaches each to a Pod,
 staying under the Azure Resource Manager (ARM) throttles, in two jobs:
 
-1. **Provision volumes** creates the Elastic SAN volumes for the new index range, recreates any
-   that fail, creates one static PV/PVC pair per volume, and waits for every new PVC to be Bound.
-2. **Attach Pods** creates one Deployment per PVC and waits for every new Pod to be Ready.
+1. **Provision volumes** creates the Elastic SAN volumes, recreates any that fail, creates one
+   static PV/PVC pair per volume, and waits for every PVC to be Bound.
+2. **Attach Pods** creates one Deployment per PVC and waits for every Pod to be Ready.
 
 Azure DevOps reports the duration of each job. The cluster is an existing one (`cluster_id`)
 or one that the optional **Create AKS cluster** job creates first (`create_cluster`).
@@ -32,7 +32,7 @@ SAN volume in place.
 | File | Purpose |
 |---|---|
 | [pipeline.k](./pipeline.k) | Pipeline definition: parameters, jobs, and the Bash script of every `az` and `kubectl` step |
-| [job_steps.k](./job_steps.k) | Shared by the jobs: resolve the cluster, read the scale state, record the scale state, apply manifest files |
+| [job_steps.k](./job_steps.k) | Shared by the jobs: resolve the cluster, log `kubectl` in to it, apply manifest files |
 | [manifests/](./manifests) | `envsubst` templates for the PV/PVC pair and the Deployment of one volume |
 | [py/provision.py](./py/provision.py) | Creates the SANs, volume groups and volumes with the Azure SDK under the rate limits, and repairs the volumes that fail |
 | [py/test_provision.py](./py/test_provision.py) | Tests for provision.py against an in-memory ARM |
@@ -89,22 +89,13 @@ The number of volumes and of attached Pods is `TARGET_TOTAL` in [pipeline.k](./p
 small to use little of the subscription's quota. For a larger run, change the node count and
 `TARGET_TOTAL` in a pull request.
 
-## Scale state
+## Reruns
 
-The ConfigMap `kube-system/telescope-esan-static-scale` stores `volumeTotal` and
-`attachedTotal`, with `attachedTotal <= volumeTotal`. A cluster without the ConfigMap starts at
-zero. Each job handles only the indexes its total has not reached:
-
-```text
-Provision volumes: [volumeTotal, TARGET_TOTAL)
-Attach Pods:       [attachedTotal, TARGET_TOTAL)
-```
-
-A total advances only after its job fully succeeds: `volumeTotal` after every new PVC is Bound,
-`attachedTotal` after every new Pod is Ready. A failed run can be queued again; volumes that
-already exist and are Succeeded are kept, and Kubernetes objects are re-applied with server-side
-apply. A run on a cluster that has reached `TARGET_TOTAL` changes nothing, and after
-`TARGET_TOTAL` is raised a run adds only the difference.
+Every run handles all the volume indexes, `[0, TARGET_TOTAL)`, and keeps no state between runs.
+A failed run can be queued again on the same cluster (`cluster_id`): volumes that already exist
+and are Succeeded are kept, and Kubernetes objects are re-applied with server-side apply. After
+`TARGET_TOTAL` is raised, a run on that cluster creates only the volumes and Pods that are
+missing.
 
 ## Deterministic resources
 
@@ -115,9 +106,9 @@ there). The Attach Pods job derives the same Kubernetes names from the index in
 [pipeline.k](./pipeline.k), so the geometry must not change while clusters provisioned with it
 still exist.
 
-A SAN or volume group in the range that does not exist yet is created; a range that crosses a
-multiple of 20,000 starts the next SAN. One that already exists
-is used as it is; its settings are not compared with what the pipeline would create.
+A SAN or volume group that does not exist yet is created; the indexes from 20,000 on go to the
+next SAN. One that already exists is used as it is; its settings are not compared with what the
+pipeline would create.
 
 ## ARM rate limits
 
@@ -146,21 +137,16 @@ List takes a new limiter slot. At 3,000 writes per hour, 1,500 volumes take abou
 ## Provision volumes
 
 The job first gets cluster credentials and converts the kubeconfig with `kubelogin`, so `kubectl`
-logs in to a Microsoft Entra ID cluster as the pipeline's service connection. It then handles only
-the new index range:
+logs in to a Microsoft Entra ID cluster as the pipeline's service connection. Then:
 
-1. **Read scale state** reads the ConfigMap and passes the totals to the Bash steps as job
-   variables.
-2. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
-   1. reads `volumeTotal` from the ConfigMap with `kubectl`, as the first index of the range;
-   2. creates the SANs and volume groups of the range that do not exist yet;
-   3. lists the volumes of those volume groups to see what already exists;
-   4. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them to
+1. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
+   1. creates the SANs and volume groups that do not exist yet;
+   2. lists the volumes of the volume groups to see what already exists;
+   3. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them to
       settle;
-   5. writes one line per volume (names and iSCSI target) to a file for the next step.
-3. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
-   a time, and waits up to an hour for every new PVC to be Bound.
-4. **Record scale state** advances `volumeTotal`.
+   4. writes one line per volume (names and iSCSI target) to a file for the next step.
+2. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
+   a time, and waits up to an hour for every PVC to be Bound.
 
 If volumes are still not Succeeded after the five rounds, the step fails and logs one
 `[unfinished] <resource group>/<SAN>/<volume group>/<volume> state=<state>` line per volume.
@@ -175,17 +161,16 @@ concurrent attach and mount operations, and extended capacity supplies the rest.
 ## Attach Pods
 
 The **Create Deployments and wait for Pod Ready** step derives Deployment and PVC names from the
-index range, writes one manifest file per namespace, applies them four at a time, and waits up to
-two hours for the Pods to be Ready. **Record scale state** then advances `attachedTotal`. Each
+volume indexes, writes one manifest file per namespace, applies them four at a time, and waits up
+to two hours for the Pods to be Ready. Each
 Deployment has one replica and uses `Recreate`, so a rollout never runs two Pods on the same
 ReadWriteOnce volume. The Pod only holds the mount: it requests `10m` CPU and `20Mi` memory and
 has no node selector or topology constraint.
 
 ## Failure messages
 
-The pipeline's own checks fail with `FAILED ELASTIC SAN SCALE CHECK: <reason>`: a `cluster_id`
-that is not an AKS resource ID, a ConfigMap without both totals, and a `TARGET_TOTAL` outside
-`[attachedTotal, volumeTotal]` in the Attach Pods job. A wait that times out fails with `kubectl wait`'s own
+A `cluster_id` that is not an AKS resource ID fails with
+`FAILED ELASTIC SAN SCALE CHECK: <reason>`. A wait that times out fails with `kubectl wait`'s own
 `timed out waiting for the condition` lines, one per object.
 
 ## Resource-group cleanup

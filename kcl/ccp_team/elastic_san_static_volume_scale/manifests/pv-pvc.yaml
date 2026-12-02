@@ -6,7 +6,6 @@ metadata:
   labels:
     telescope-workload: elastic-san-static-scale
     telescope-volume-index: "${index}"
-    telescope-volume-generation: "${generation}"
 spec:
   accessModes: [ReadWriteOnce]
   capacity:
@@ -44,7 +43,6 @@ metadata:
   labels:
     telescope-workload: elastic-san-static-scale
     telescope-volume-index: "${index}"
-    telescope-volume-generation: "${generation}"
 spec:
   accessModes: [ReadWriteOnce]
   volumeMode: Filesystem

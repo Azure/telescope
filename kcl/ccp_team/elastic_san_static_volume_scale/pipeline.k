@@ -13,8 +13,7 @@ import lib.steps.common
 # in a pull request.
 TARGET_TOTAL = 1500
 
-# resolveCluster, prepareCluster, recordScaleState and applyManifests are in
-# job_steps.k.
+# resolveCluster, prepareCluster and applyManifests are in job_steps.k.
 output = ap.Pipeline {
     # Runs only when queued by hand: a run creates billable Elastic SAN volumes.
     trigger = "none"
@@ -180,7 +179,7 @@ python3 -m pip install \\
                     """
 python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
     --cluster-id "$(CLUSTER_ID)" \\
-    --volume-target-total ${TARGET_TOTAL} \\
+    --volume-total ${TARGET_TOTAL} \\
     --volumes-file "$(Agent.TempDirectory)/volumes.tsv"
 """)
                 # Also the time provisioning ended.
@@ -189,22 +188,14 @@ python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/
                     const.DEFAULT_SERVICE_CONNECTION,
                     "Bind PV/PVCs",
                     """
-# Written by the step above; volumes_file_line in provision.py describes the
-# columns.
-volumes_file="$(Agent.TempDirectory)/volumes.tsv"
-if [[ ! -s "$volumes_file" ]]; then
-    echo "No new volumes to bind"
-    exit 0
-fi
-
 # One trace line per command would bury the log under the per-volume loop.
 set +x
 # One file per namespace: a volume group's Namespace and up to 100 PV/PVC pairs.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
-# Selects exactly the claims this run adds.
-export generation="$(VOLUME_TOTAL)-to-${TARGET_TOTAL}"
 export index namespace name_suffix san_name volume_handle target_iqn target_portal
+# volumes.tsv is written by the step above; volumes_file_line in provision.py
+# describes its columns.
 while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
     # The namespace goes first in its file, so one apply creates it before the
     # claims in it.
@@ -215,7 +206,7 @@ while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle targ
             > "$rendered/$namespace.yaml"
     fi
     envsubst < "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/manifests/pv-pvc.yaml" >> "$rendered/$namespace.yaml"
-done < "$volumes_file"
+done < "$(Agent.TempDirectory)/volumes.tsv"
 
 set -x
 ${applyManifests("$rendered")}
@@ -223,12 +214,11 @@ ${applyManifests("$rendered")}
 # within a minute; an hour is an untuned allowance for 40,000.
 kubectl wait persistentvolumeclaims \\
     --all-namespaces \\
-    --selector "telescope-volume-generation=$generation" \\
+    --selector telescope-workload=elastic-san-static-scale \\
     --for=jsonpath='{.status.phase}'=Bound \\
     --timeout=1h
 """)
                 common.RecordCurrentTime("BIND_END_TIME")
-                recordScaleState("${TARGET_TOTAL}", "$(ATTACHED_TOTAL)")
             ]
         }
         job.Job {
@@ -246,25 +236,14 @@ kubectl wait persistentvolumeclaims \\
                     const.DEFAULT_SERVICE_CONNECTION,
                     "Create Deployments and wait for Pod Ready",
                     """
-if (( ${TARGET_TOTAL} < $(ATTACHED_TOTAL) || ${TARGET_TOTAL} > $(VOLUME_TOTAL) )); then
-    echo "FAILED ELASTIC SAN SCALE CHECK: attach target total ${TARGET_TOTAL} must be between attachedTotal $(ATTACHED_TOTAL) and volumeTotal $(VOLUME_TOTAL)" >&2
-    exit 1
-fi
-if (( ${TARGET_TOTAL} == $(ATTACHED_TOTAL) )); then
-    echo "No new Pods to attach"
-    exit 0
-fi
-
 # One trace line per command would bury the log under the per-volume loop.
 set +x
 # One file per namespace: up to 100 Deployments.
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
-# Selects exactly the Deployments this run adds.
-export generation="$(ATTACHED_TOTAL)-to-${TARGET_TOTAL}"
 export index namespace name_suffix BUSYBOX_IMAGE="${const.BUSYBOX_IMAGE}"
-# One Deployment per volume index in [attachedTotal, ${TARGET_TOTAL}).
-for (( index = $(ATTACHED_TOTAL); index < ${TARGET_TOTAL}; index++ )); do
+# One Deployment per volume index.
+for (( index = 0; index < ${TARGET_TOTAL}; index++ )); do
     # The names provision.py gave the claim: 20,000 volumes per SAN, 100 per
     # volume group.
     printf -v name_suffix 'san-%03d-group-%03d-volume-%04d' $(( index / 20000 )) $(( index % 20000 / 100 )) $(( index % 100 ))
@@ -280,12 +259,11 @@ ${applyManifests("$rendered")}
 # hours is an untuned allowance for 40,000.
 kubectl wait deployments \\
     --all-namespaces \\
-    --selector "telescope-attach-generation=$generation" \\
+    --selector telescope-workload=elastic-san-static-scale \\
     --for=condition=Available \\
     --timeout=2h
 """)
                 common.RecordCurrentTime("ATTACH_END_TIME")
-                recordScaleState("$(VOLUME_TOTAL)", "${TARGET_TOTAL}")
             ]
         }
         job.Job {
