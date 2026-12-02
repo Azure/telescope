@@ -32,7 +32,9 @@ spec:
   # Driver count and memory are rendered from the tier settings in pipeline.k.
   completions: __CL2_DRIVER_COUNT__
   parallelism: __CL2_DRIVER_COUNT__
-  backoffLimit: 0
+  # A failed driver is not retried, but the other drivers can finish.
+  completionMode: Indexed
+  backoffLimitPerIndex: 0
   template:
     spec:
       containers:
