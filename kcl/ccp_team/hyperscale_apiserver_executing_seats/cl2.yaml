@@ -15,7 +15,8 @@ data:
     CL2_SMALL_JOBS_PER_NAMESPACE: 0
     CL2_MEDIUM_JOBS_PER_NAMESPACE: 0
     CL2_BIG_JOBS_PER_NAMESPACE: 0
-    CL2_RATE_LIMIT_POD_CREATION: __CL2_RATE_LIMIT_POD_CREATION__
+    CL2_RATE_LIMIT_POD_CREATION: true
+    CL2_LOAD_TEST_THROUGHPUT: 800
     CL2_EXIT_AFTER_EXEC: true
     CL2_ENABLE_PVS: false
     CL2_ENABLE_CLUSTER_OOMS_TRACKER: false
@@ -57,6 +58,9 @@ spec:
         - mountPath: /root/perf-tests/clusterloader2/testing/load/config-noservice.yaml
           name: cl2-testconfig
           subPath: config.yaml
+        - mountPath: /root/perf-tests/clusterloader2/testing/load/deployment.yaml
+          name: cl2-testconfig
+          subPath: deployment.yaml
       nodeSelector:
         agentpool: cl2pool
       restartPolicy: Never
@@ -107,6 +111,48 @@ metadata:
   name: cl2-testconfig
   namespace: clusterloader2
 data:
+  # The load pods do not consume per-Deployment ConfigMaps or Secrets.
+  deployment.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: {{.Name}}
+      labels:
+        group: load
+        svc: {{.SvcName}}-{{.Index}}
+    spec:
+      replicas: {{RandIntRange .ReplicasMin .ReplicasMax}}
+      selector:
+        matchLabels:
+          name: {{.Name}}
+      template:
+        metadata:
+          labels:
+            group: load
+            name: {{.Name}}
+            svc: {{.SvcName}}-{{.Index}}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+          - name: {{.Name}}
+            image: {{.Image}}
+            resources:
+              requests:
+                cpu: "5m"
+                memory: "20M"
+          tolerations:
+          - key: node.kubernetes.io/not-ready
+            operator: Exists
+            effect: NoExecute
+            tolerationSeconds: 900
+          - key: node.kubernetes.io/unreachable
+            operator: Exists
+            effect: NoExecute
+            tolerationSeconds: 900
+          - key: kubernetes.io/arch
+            operator: Equal
+            value: arm64
+            effect: NoSchedule
   config.yaml: |
     # ASSUMPTIONS:
     # - Underlying cluster should have 100+ nodes.
@@ -259,20 +305,6 @@ data:
         objectBundle:
           - basename: daemonset-priorityclass
             objectTemplatePath: daemonset-priorityclass.yaml
-
-    # Moved from reconcile-objects.yaml to mitigate https://github.com/kubernetes/kubernetes/issues/96635.
-    # TODO(https://github.com/kubernetes/perf-tests/issues/1823): Merge back to reconcile-objects.yaml once the k/k bug is fixed.
-    # Size the initial ConfigMap/Secret write phase independently of Deployments.
-    {{$bundlePercent := __CL2_CONFIGMAP_SECRET_BUNDLE_PERCENT__}}
-    - module:
-        path: /modules/configmaps-secrets.yaml
-        params:
-          actionName: create
-          tuningSet: default
-          namespaces: {{$namespaces}}
-          bigDeploymentsPerNamespace: {{DivideInt (MultiplyInt $bigDeploymentsPerNamespace $bundlePercent) 100}}
-          mediumDeploymentsPerNamespace: {{DivideInt (MultiplyInt $mediumDeploymentsPerNamespace $bundlePercent) 100}}
-          smallDeploymentsPerNamespace: {{DivideInt (MultiplyInt $smallDeploymentsPerNamespace $bundlePercent) 100}}
 
     - module:
         path: /modules/reconcile-objects.yaml
@@ -514,16 +546,6 @@ data:
           action: "delete"
     {{end}}
     {{end}}
-
-    - module:
-        path: /modules/configmaps-secrets.yaml
-        params:
-          actionName: delete
-          tuningSet: default
-          namespaces: {{$namespaces}}
-          bigDeploymentsPerNamespace: 0
-          mediumDeploymentsPerNamespace: 0
-          smallDeploymentsPerNamespace: 0
 
     - name: Deleting PriorityClass for DaemonSets
       phases:
