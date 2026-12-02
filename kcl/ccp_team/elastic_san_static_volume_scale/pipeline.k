@@ -194,7 +194,7 @@ set +x
 rendered="$(Agent.TempDirectory)/rendered"
 mkdir "$rendered"
 export index namespace name_suffix san_name volume_handle target_iqn target_portal
-# volumes.tsv is written by the step above; volumes_file_line in provision.py
+# volumes.tsv is written by the step above; format_volume_line in provision.py
 # describes its columns.
 while IFS=$'\\t' read -r index namespace name_suffix san_name volume_handle target_iqn target_portal; do
     # The namespace goes first in its file, so one apply creates it before the

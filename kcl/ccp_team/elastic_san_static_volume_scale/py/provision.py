@@ -25,7 +25,6 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Awaitable, Callable
 
 from azure.core.credentials_async import AsyncTokenCredential
 from azure.core.exceptions import AzureError, ResourceNotFoundError
@@ -69,12 +68,12 @@ BASE_SIZE_TIB = 3
 # run of 100 volumes, 12 were Failed after the first round and the second
 # repaired them all. 5 is an untuned bound that ends a run nothing can repair.
 WRITE_ROUNDS = 5
-# How long one settle waits for accepted writes to finish. Untuned: the whole
-# run of 100 volumes, SAN creation included, took under 6 minutes. Volumes
-# still unsettled after it go to the next round.
-SETTLE_TIMEOUT_SECONDS = 1_800
+# How long one wait_for_states call waits for accepted writes to finish.
+# Untuned: the whole run of 100 volumes, SAN creation included, took under 6
+# minutes. Volumes still not finished after it go to the next round.
+WAIT_TIMEOUT_SECONDS = 1_800
 # Each poll costs one List call per volume group that still has pending volumes.
-SETTLE_POLL_SECONDS = 20
+WAIT_POLL_SECONDS = 20
 
 # Volume index i lives in SAN i // 20,000, volume group i % 20,000 // 100. Every
 # Azure and Kubernetes name derives from this, so it must not change while
@@ -89,7 +88,7 @@ VOLUME_SIZE_GIB = 1
 # provisioningState (Creating, Deleting, ...) is stored as ARM spells it.
 UNKNOWN = "Unknown"  # not listed yet
 NOT_FOUND = "NotFound"  # absent from the last List of its volume group
-SUBMITTED = "Submitted"  # PUT or DELETE accepted, not listed again yet
+SUBMITTED = "Submitted"  # ARM accepted its creation or deletion; not listed since
 SUCCEEDED = "Succeeded"
 FAILED = "Failed"
 
@@ -241,9 +240,12 @@ async def ensure_parents(
             availability_zones=[AVAILABILITY_ZONE],
         ),
     )
-    # The first two names of a group path are the resource group and the SAN.
-    for san_path in dict.fromkeys(volume.group_path[:2] for volume in volumes):
-        await ensure_parent(sans.elastic_sans, san_path, san)
+    # volumes[i] has index i, so every 20,000th volume is the first of a SAN and
+    # every 100th the first of a volume group: one check per SAN and per
+    # volume group. The first two names of a group path are the resource group
+    # and the SAN.
+    for volume in volumes[::VOLUMES_PER_SAN]:
+        await ensure_parent(sans.elastic_sans, volume.group_path[:2], san)
     # Only the cluster's node subnets can reach the volumes.
     group = models.VolumeGroup(
         properties=models.VolumeGroupProperties(
@@ -259,54 +261,72 @@ async def ensure_parents(
             ),
         )
     )
-    for group_path in dict.fromkeys(volume.group_path for volume in volumes):
-        await ensure_parent(sans.volume_groups, group_path, group)
+    for volume in volumes[::VOLUMES_PER_GROUP]:
+        await ensure_parent(sans.volume_groups, volume.group_path, group)
 
 
-async def write(
-    begin: Callable[..., Awaitable[object]],
-    volumes: list[Volume],
-    *resource: models.Volume,
-) -> None:
-    """Start one creation or deletion per volume; RateLimitPolicy paces them.
+async def delete_volumes(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
+    """Start the deletion of every volume; RateLimitPolicy paces the calls.
 
-    `begin` is the SDK's volumes.begin_create, which also takes the volume to
-    create as `resource`, or volumes.begin_delete. A write that still fails
-    after the SDK's retries is logged and the volume keeps its state, so the
-    next reconcile round tries it again.
+    A volume whose deletion ARM accepts becomes SUBMITTED. One whose call still
+    fails after the SDK's retries is logged and keeps its state, so the next
+    reconcile round tries it again.
     """
-    done = 0
 
-    async def write_one(volume: Volume) -> None:
-        nonlocal done
+    async def delete_one(volume: Volume) -> None:
         try:
-            # Without polling: settle reads the outcome of all the writes with
-            # one List per volume group instead of one poller per volume.
-            await begin(*volume.path, *resource, polling=False)
+            # Without polling: wait_for_states reads the outcome of all the deletions
+            # with one List per volume group instead of one poller per volume.
+            await sans.volumes.begin_delete(*volume.path, polling=False)
         except AzureError as error:
-            print(
-                f"[write-error] {begin.__name__} {'/'.join(volume.path)}: {error}",
-                flush=True,
-            )
+            print(f"[delete-error] {'/'.join(volume.path)}: {error}", flush=True)
             return
         volume.state = SUBMITTED
-        done += 1
-        # Progress every 500 writes: about six lines per hour-long window.
-        if done % 500 == 0 or done == len(volumes):
-            print(f"[write] {begin.__name__} {done}/{len(volumes)}", flush=True)
 
-    await asyncio.gather(*(write_one(volume) for volume in volumes))
+    await asyncio.gather(*(delete_one(volume) for volume in volumes))
 
 
-async def settle(
-    sans: ElasticSanMgmtClient, volumes: list[Volume], settled_states: tuple[str, ...]
+async def create_volumes(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
+    """Start the creation of every volume; RateLimitPolicy paces the calls.
+
+    As in delete_volumes, a volume that ARM accepts becomes SUBMITTED and one
+    whose call fails keeps its state.
+    """
+    accepted = 0
+
+    async def create_one(volume: Volume) -> None:
+        nonlocal accepted
+        try:
+            # Without polling, as in delete_volumes.
+            await sans.volumes.begin_create(
+                *volume.path,
+                models.Volume(
+                    properties=models.VolumeProperties(size_gi_b=VOLUME_SIZE_GIB)
+                ),
+                polling=False,
+            )
+        except AzureError as error:
+            print(f"[create-error] {'/'.join(volume.path)}: {error}", flush=True)
+            return
+        volume.state = SUBMITTED
+        accepted += 1
+        # Progress every 500 volumes: about six lines per hour-long window.
+        if accepted % 500 == 0 or accepted == len(volumes):
+            print(f"[create] {accepted}/{len(volumes)} volumes", flush=True)
+
+    await asyncio.gather(*(create_one(volume) for volume in volumes))
+
+
+async def wait_for_states(
+    sans: ElasticSanMgmtClient, volumes: list[Volume], states: tuple[str, ...]
 ) -> None:
-    """Refresh the volumes from ARM until each is in one of `settled_states`.
+    """Read the volumes' states from ARM, again and again until each is in one
+    of `states`.
 
     Returns at the timeout as well, leaving stragglers in whatever state they
     were last seen; the reconcile loop decides what to do with them.
     """
-    deadline = time.monotonic() + SETTLE_TIMEOUT_SECONDS
+    deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
     pending = volumes
     while pending:
         by_group: dict[tuple[str, str, str], list[Volume]] = defaultdict(list)
@@ -327,20 +347,23 @@ async def settle(
                     # attribute is an enum for the states the SDK knows.
                     volume.state = properties["provisioningState"]
                     volume.storage_target = properties.storage_target
-        pending = [volume for volume in pending if volume.state not in settled_states]
+        pending = [volume for volume in pending if volume.state not in states]
         if not pending or time.monotonic() >= deadline:
             return
         print(
-            f"[settle] waiting for {len(pending)} volumes to reach "
-            f"{'/'.join(settled_states)}",
+            f"[wait] {len(pending)} volumes not yet {'/'.join(states)}",
             flush=True,
         )
-        await asyncio.sleep(SETTLE_POLL_SECONDS)
+        await asyncio.sleep(WAIT_POLL_SECONDS)
 
 
 async def reconcile(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
     """Drive every volume to Succeeded, recreating the ones ARM failed."""
-    await settle(sans, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
+    # Nothing is written yet; this reads what exists. A run that is queued
+    # again finds the volumes of the earlier run, waits for the ones still in
+    # progress and keeps the Succeeded ones. On a new cluster every volume is
+    # NotFound.
+    await wait_for_states(sans, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
     for round_number in range(1, WRITE_ROUNDS + 1):
         unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
         if not unfinished:
@@ -349,20 +372,19 @@ async def reconcile(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
         print(f"[reconcile] round={round_number} unfinished={dict(states)}", flush=True)
 
         failed = [volume for volume in unfinished if volume.state == FAILED]
-        await write(sans.volumes.begin_delete, failed)
-        await settle(
+        await delete_volumes(sans, failed)
+        # Only the deletions ARM accepted; the others are still Failed.
+        await wait_for_states(
             sans,
             [volume for volume in failed if volume.state == SUBMITTED],
             (NOT_FOUND,),
         )
-        await write(
-            sans.volumes.begin_create,
-            [volume for volume in unfinished if volume.state == NOT_FOUND],
-            models.Volume(
-                properties=models.VolumeProperties(size_gi_b=VOLUME_SIZE_GIB)
-            ),
+        await create_volumes(
+            sans, [volume for volume in unfinished if volume.state == NOT_FOUND]
         )
-        await settle(
+        # Not the volumes whose creation ARM did not accept: they are still
+        # NotFound and the next round creates them.
+        await wait_for_states(
             sans,
             [volume for volume in unfinished if volume.state != NOT_FOUND],
             (SUCCEEDED, FAILED),
@@ -380,7 +402,7 @@ async def reconcile(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
         )
 
 
-def volumes_file_line(cluster: Cluster, volume: Volume) -> str:
+def format_volume_line(cluster: Cluster, volume: Volume) -> str:
     """The volume as the bind step reads it, tab-separated: index, Kubernetes
     namespace, name suffix of its PV and PVC, SAN name, CSI volume handle,
     target IQN, target portal. Objects on existing clusters are found by these
@@ -438,7 +460,7 @@ async def provision(
         await ensure_parents(sans, cluster, volumes)
         await reconcile(sans, volumes)
     args.volumes_file.write_text(
-        "".join(volumes_file_line(cluster, volume) for volume in volumes)
+        "".join(format_volume_line(cluster, volume) for volume in volumes)
     )
 
 
