@@ -117,6 +117,12 @@ exit 124
                         "serviceAccountName": name,
                         "restartPolicy": "Never",
                         "nodeSelector": {"kubernetes.io/os": "linux"},
+                        "tolerations": [{
+                            "key": "CriticalAddonsOnly",
+                            "operator": "Equal",
+                            "value": "true",
+                            "effect": "NoSchedule",
+                        }],
                         "affinity": {
                             "nodeAffinity": {
                                 "requiredDuringSchedulingIgnoredDuringExecution": {
