@@ -1,0 +1,5 @@
+aiohttp==3.12.15
+azure-identity==1.25.0
+azure-mgmt-containerservice==41.9.0
+azure-mgmt-elasticsan==2.0.0
+pyrate-limiter==4.5.1
