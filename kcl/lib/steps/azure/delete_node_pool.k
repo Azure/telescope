@@ -11,5 +11,5 @@ az aks nodepool delete \\
   --subscription "${subscription}" \\
   --name "${pool}"
 """
-    AzCli(serviceConnection, "Delete node pool ${pool}", script)
+    AzCli("Delete node pool ${pool}", script, serviceConnection = serviceConnection)
 }

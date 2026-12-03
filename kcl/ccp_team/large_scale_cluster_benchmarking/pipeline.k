@@ -87,70 +87,69 @@ makeJob = lambda features: Features -> job.Job {
 
         steps = [
             azure.Login(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
-                LOCATION
+                LOCATION,
+                serviceConnection = SERVICE_CONNECTION
             ),
             common.SetRunId(),
             azure.CreateResourceGroup(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID,
-                "SkipAKSCluster=true"
+                "SkipAKSCluster=true",
+                serviceConnection = SERVICE_CONNECTION
             ),
             azure.CreateManagedIdentity(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
-                "${CLUSTER_NAME}-identity"
+                "${CLUSTER_NAME}-identity",
+                serviceConnection = SERVICE_CONNECTION
             ),
             azure.CreateVNet(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 VNET_NAME,
                 "172.16.0.0/12",
                 SUBSCRIPTION_ID,
-                "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)"
+                "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)",
+                serviceConnection = SERVICE_CONNECTION
             ),
             # Generated step name: createSubnet_nodes
             azure.CreateSubnet(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 VNET_NAME,
                 "nodes",
                 "172.16.0.0/14",
-                SUBSCRIPTION_ID
+                SUBSCRIPTION_ID,
+                serviceConnection = SERVICE_CONNECTION
             ),
             # Generated step name: createSubnet_apiserver
             azure.CreateSubnet(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 VNET_NAME,
                 "apiserver",
                 "172.20.0.0/28",
-                SUBSCRIPTION_ID
+                SUBSCRIPTION_ID,
+                serviceConnection = SERVICE_CONNECTION
             ),
             # Generated step name: createSubnet_AzureFirewallSubnet
             azure.CreateSubnet(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 VNET_NAME,
                 "AzureFirewallSubnet",
                 "172.21.0.0/16",
-                SUBSCRIPTION_ID
+                SUBSCRIPTION_ID,
+                serviceConnection = SERVICE_CONNECTION
             ),
             # Generated step name: createSubnet_jumpbox
             azure.CreateSubnet(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 VNET_NAME,
                 "jumpbox",
                 "172.22.0.0/16",
-                SUBSCRIPTION_ID
+                SUBSCRIPTION_ID,
+                serviceConnection = SERVICE_CONNECTION
             ),
             azure.SetupFirewallForSubnet(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 LOCATION,
@@ -159,31 +158,31 @@ makeJob = lambda features: Features -> job.Job {
                 "nodes",
                 "$(Pipeline.Workspace)/s/kcl/ccp_team/large_scale_cluster_benchmarking/manifests/firewall-policy.json",
                 minCapacity="45",
-                maxCapacity="45"
+                maxCapacity="45",
+                serviceConnection = SERVICE_CONNECTION
             ),
             azure.CreateJumpbox(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 JUMPBOX_NAME,
                 VNET_NAME,
-                vmSize = "Standard_D4ds_v5"
+                vmSize = "Standard_D4ds_v5",
+                serviceConnection = SERVICE_CONNECTION
             ),
             *([azure.GrantKeyVaultKmsAccess(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 KMS_KEY_ID,
-                "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)"
+                "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)",
+                serviceConnection = SERVICE_CONNECTION
             )] if features.enableKms else []),
             azure.AzCli(
-                SERVICE_CONNECTION,
                 "Create AKS cluster",
-                createClusterScript(features)
+                createClusterScript(features),
+                serviceConnection = SERVICE_CONNECTION
             ),
             # Dedicated tainted pool so the CL2 runner does not share nodes with system add-ons
             # or benchmark workloads.
             azure.CreateNodePool(
-                SERVICE_CONNECTION,
                 CLUSTER_NAME,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -193,12 +192,12 @@ makeJob = lambda features: Features -> job.Job {
                     count = 1
                     taintPrefix = "cl2"
                     vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
-                }
+                },
+                serviceConnection = SERVICE_CONNECTION
             ),
             # AKS nodes enable THP by default, but the test VMs have limited memory.
             # Disable THP on all node pools to avoid excessive node memory usage affecting benchmark results.
             *[azure.CreateNodePool(
-                SERVICE_CONNECTION,
                 CLUSTER_NAME,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -208,10 +207,10 @@ makeJob = lambda features: Features -> job.Job {
                     count = pool.count
                     vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
                     linuxOsConfig = "$(Pipeline.Workspace)/s/kcl/ccp_team/large_scale_cluster_benchmarking/manifests/linux-os-config.json"
-                }
+                },
+                serviceConnection = SERVICE_CONNECTION
             ) for pool in azure.PlanNodePools({"${USER_POOL_VM_SIZE}" = USER_TOTAL_NODES}, MAX_NODES_PER_POOL)],
             azure.RunScriptOnJumpbox(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 JUMPBOX_NAME,
@@ -228,17 +227,17 @@ az aks get-credentials \\
   --subscription "${SUBSCRIPTION_ID}"
 chmod 600 /var/tmp/telescope-kubeconfig
 test -s /var/tmp/telescope-kubeconfig
-"""
+""",
+                serviceConnection = SERVICE_CONNECTION
             ),
             *azure.RunClusterLoader2OnJumpbox(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 JUMPBOX_NAME,
-                "kcl/ccp_team/large_scale_cluster_benchmarking/manifests/cl2.yaml"
+                "kcl/ccp_team/large_scale_cluster_benchmarking/manifests/cl2.yaml",
+                serviceConnection = SERVICE_CONNECTION
             ),
             azure.RunScriptOnJumpbox(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 JUMPBOX_NAME,
@@ -269,19 +268,20 @@ echo "ClusterLoader2 pod $pod failed: phase:exitCode=$pod_result (expected Succe
 exit 1
   fi
 done
-"""
+""",
+                serviceConnection = SERVICE_CONNECTION
             ),
             *([azure.RevokeKeyVaultKmsAccess(
-                SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 KMS_KEY_ID,
                 "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)",
-                condition = "and(always(), ne(variables['createManagedIdentity.IDENTITY_PRINCIPAL_ID'], ''))"
+                condition = "and(always(), ne(variables['createManagedIdentity.IDENTITY_PRINCIPAL_ID'], ''))",
+                serviceConnection = SERVICE_CONNECTION
             )] if features.enableKms else []),
             azure.DeleteResourceGroup(
-                SERVICE_CONNECTION,
                 RESOURCE_GROUP,
-                SUBSCRIPTION_ID
+                SUBSCRIPTION_ID,
+                serviceConnection = SERVICE_CONNECTION
             ),
         ]
     }

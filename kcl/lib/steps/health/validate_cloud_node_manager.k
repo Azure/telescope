@@ -1,11 +1,16 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # cloud-node-manager: verify the cloud provider integration by checking that
 # every Node carries a providerID. For generic controller/pod health, pair this
 # with ValidateWorkloadHealth(kind="daemonset", name="cloud-node-manager",
 # namespace="kube-system") from k8s/validate_workload.k.
-ValidateCloudNodeManager = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+ValidateCloudNodeManager = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate cloud-node-manager"
     script = """
 set +e
@@ -31,5 +36,5 @@ fi
 
 echo "cloud-node-manager validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

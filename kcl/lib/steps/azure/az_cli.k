@@ -1,6 +1,16 @@
 import azure_pipelines.ap.steps
+import lib.const
 
-AzCli = lambda serviceConnection: str, displayName: str, script: str, condition: str = Undefined, continueOnError: bool = Undefined, stepName: str = Undefined, timeoutInMinutes: int = Undefined, env: {str: str} = Undefined -> steps.Step {
+AzCli = lambda \
+    displayName: str, \
+    script: str, \
+    condition: str = Undefined, \
+    continueOnError: bool = Undefined, \
+    stepName: str = Undefined, \
+    timeoutInMinutes: int = Undefined, \
+    env: {str: str} = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     steps.Task {
         task = "AzureCLI@2"
         inputs = {

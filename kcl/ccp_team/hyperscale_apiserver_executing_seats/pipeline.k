@@ -106,43 +106,35 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                 displayName = "Install kubelogin"
             },
             azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
             azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Create cluster",
                 createClusterScript),
             azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli"),
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 cl2Pool),
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 KWOK_POOL),
             *k8s.CreateKwokNodes(
-                const.DEFAULT_SERVICE_CONNECTION,
                 15000,
                 continueOnError = True,
                 params = {
@@ -172,14 +164,11 @@ fi
 """
             },
             k8s.RunClusterLoader2(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2",
                 manifest = "${cl2Directory}/cl2-rendered.yaml"),
             k8s.PrintCl2PodLogs(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
             azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

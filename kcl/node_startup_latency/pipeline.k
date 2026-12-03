@@ -9,10 +9,9 @@ import lib.util.asi_dashboard
 
 # Pipeline variable, set where the pipeline is registered so the subscription isn't in
 # the repo. It must have no Defender sensor and no policy that modifies default AKS
-# clusters, so nodes match a default customer cluster, and SERVICE_CONNECTION needs
-# Contributor on it.
+# clusters, so nodes match a default customer cluster. The default service connection
+# needs Contributor on it.
 SUBSCRIPTION_ID = "$(TELESCOPE_SUBSCRIPTION_ID)"
-SERVICE_CONNECTION = const.DEFAULT_SERVICE_CONNECTION
 RESOURCE_GROUP = "$(RUN_ID)"
 # australiaeast matches Telescope's AKS Automatic runs. v1 used eastus2euap and
 # Standard_D8s_v3, but DSv3 is over quota there in SUBSCRIPTION_ID. The Ddsv5
@@ -93,17 +92,14 @@ output = ap.Pipeline {
                         displayName = "Install kubelogin"
                     },
                     azure.Login(
-                        SERVICE_CONNECTION,
                         SUBSCRIPTION_ID,
                         LOCATION),
                     azure.CreateResourceGroup(
-                        SERVICE_CONNECTION,
                         RESOURCE_GROUP,
                         LOCATION,
                         SUBSCRIPTION_ID,
                         tags = LIFECYCLE_TAGS),
                     azure.AzCli(
-                        SERVICE_CONNECTION,
                         "Create AKS cluster",
                         """
 az aks create \\
@@ -129,7 +125,6 @@ az aks create \\
   --tags SkipAKSCluster=true ${LIFECYCLE_TAGS}
 """),
                     azure.CreateNodePool(
-                        SERVICE_CONNECTION,
                         CLUSTER,
                         RESOURCE_GROUP,
                         SUBSCRIPTION_ID,
@@ -143,23 +138,19 @@ az aks create \\
                             labels = "node-startup-latency=true"
                         }),
                     azure.GetCredentials(
-                        SERVICE_CONNECTION,
                         CLUSTER,
                         RESOURCE_GROUP,
                         SUBSCRIPTION_ID),
                     azure.AzCli(
-                        SERVICE_CONNECTION,
                         "Convert kubeconfig to Entra ID login",
                         "kubelogin convert-kubeconfig -l azurecli"),
                     health.ValidateWorkloadHealth(
-                        SERVICE_CONNECTION,
                         "daemonset",
                         "cilium",
                         "kube-system"),
                     # Default customer clusters have no Defender sensor; an extra DaemonSet
                     # starting on every new node would skew startup times.
                     azure.AzCli(
-                        SERVICE_CONNECTION,
                         "Check Defender sensor is off",
                         """
 defender=$(az aks show \\
@@ -179,7 +170,6 @@ fi
                     # Wait for the install so the first iteration measures a normal scale-up. Never
                     # fails the run: iterations that still hit a backoff are flagged in the result.
                     azure.AzCli(
-                        SERVICE_CONNECTION,
                         "Wait for AzSecPack add-on",
                         """
 addon_url="https://management.azure.com/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RESOURCE_GROUP}/providers/Microsoft.ContainerService/managedClusters/${CLUSTER}/extensionAddons/azuresecuritylinuxagent?api-version=2024-09-01"
@@ -210,7 +200,6 @@ done
 """),
                     common.RecordCurrentTime("BENCHMARK_START_TIME"),
                     azure.AzCli(
-                        SERVICE_CONNECTION,
                         "Measure node startup latency",
                         """
 az aks show \\
@@ -256,27 +245,24 @@ cat "${RESULT_FILE}"
 """
                     },
                     # Telescope's shared results storage, ingested into Kusto by the Telescope
-                    # team. UploadResult uses storage account keys, so SERVICE_CONNECTION's
-                    # identity needs permission to list keys on that account. The default
+                    # team. UploadResult uses storage account keys, so the default service
+                    # connection's identity needs permission to list keys on that account. The default
                     # condition (succeeded()) is also true for SucceededWithIssues, so a stage
                     # with dropped iterations still uploads its valid ones; a stage with none
                     # fails earlier and uploads nothing.
                     common.UploadResult(
-                        SERVICE_CONNECTION,
                         const.DEFAULT_STORAGE_ACCOUNT,
                         const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                         const.DEFAULT_STORAGE_CONTAINER,
                         localFile = RESULT_FILE),
                     common.RecordCurrentTime("BENCHMARK_END_TIME"),
                     asi_dashboard.PrintAsiDashboardUrl(
-                        SERVICE_CONNECTION,
                         CLUSTER,
                         RESOURCE_GROUP,
                         SUBSCRIPTION_ID,
                         "$(BENCHMARK_START_TIME)",
                         "$(BENCHMARK_END_TIME)"),
                     azure.DeleteResourceGroup(
-                        SERVICE_CONNECTION,
                         RESOURCE_GROUP,
                         SUBSCRIPTION_ID),
                 ]

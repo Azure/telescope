@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # ValidateJobRunning validates that a Kubernetes Job is currently running:
@@ -6,11 +7,11 @@ import lib.steps.azure
 # Requires kubectl on the agent and a kubeconfig already in place (e.g. via
 # GetCredentials).
 ValidateJobRunning = lambda \
-    serviceConnection: str, \
     name: str, \
     namespace: str = "default", \
     displayName: str = "", \
-    continueOnError: bool = True \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert name != "", "name must be non-empty"
     title = displayName if displayName else "Validate job/${name} running"
@@ -45,18 +46,18 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "job ${namespace}/${name} is running"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }
 
 # ValidateJobCompleted validates that a Kubernetes Job has completed
 # successfully: .status.succeeded >= .spec.completions AND
 # .status.conditions[type=Complete].status == "True".
 ValidateJobCompleted = lambda \
-    serviceConnection: str, \
     name: str, \
     namespace: str = "default", \
     displayName: str = "", \
-    continueOnError: bool = True \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert name != "", "name must be non-empty"
     title = displayName if displayName else "Validate job/${name} completed"
@@ -98,5 +99,5 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "job ${namespace}/${name} completed successfully"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

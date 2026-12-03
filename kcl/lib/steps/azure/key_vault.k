@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # resolveKeyVaultResourceId returns a script that validates keyId and sets
 # KEY_VAULT_RESOURCE_ID to the resource ID of the vault that holds the key.
@@ -24,11 +25,11 @@ KEY_VAULT_RESOURCE_ID=$(az keyvault show \\
 # GrantKeyVaultKmsAccess grants key data access and vault management access for CMK with infrastructure encryption.
 # Vault role assignments outlive the identity; pair this with RevokeKeyVaultKmsAccess.
 GrantKeyVaultKmsAccess = lambda \
-    serviceConnection: str, \
     subscription: str, \
     keyId: str, \
     principalId: str, \
-    condition: str = Undefined \
+    condition: str = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     script = """
 ${resolveKeyVaultResourceId(subscription, keyId)}
@@ -40,16 +41,16 @@ for role in "Key Vault Crypto User" "Key Vault Contributor"; do
     --scope "$KEY_VAULT_RESOURCE_ID"
 done
 """
-    AzCli(serviceConnection, "Grant Key Vault access for KMS", script, condition = condition)
+    AzCli("Grant Key Vault access for KMS", script, condition = condition, serviceConnection = serviceConnection)
 }
 
 # RevokeKeyVaultKmsAccess removes both vault role assignments created by GrantKeyVaultKmsAccess.
 RevokeKeyVaultKmsAccess = lambda \
-    serviceConnection: str, \
     subscription: str, \
     keyId: str, \
     principalId: str, \
-    condition: str = Undefined \
+    condition: str = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     script = """
 ${resolveKeyVaultResourceId(subscription, keyId)}
@@ -60,5 +61,5 @@ for role in "Key Vault Crypto User" "Key Vault Contributor"; do
     --scope "$KEY_VAULT_RESOURCE_ID"
 done
 """
-    AzCli(serviceConnection, "Revoke Key Vault access for KMS", script, condition = condition)
+    AzCli("Revoke Key Vault access for KMS", script, condition = condition, serviceConnection = serviceConnection)
 }

@@ -1,9 +1,14 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 MAX_CONSECUTIVE_APISERVER_ERRORS = 20
 
-RunClusterLoader2 = lambda serviceConnection: str, namespace: str, manifest: str -> steps.Step {
+RunClusterLoader2 = lambda \
+    namespace: str, \
+    manifest: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 set +eo pipefail
 kubectl create namespace "${namespace}" || true
@@ -53,5 +58,5 @@ while true; do
   sleep 30
 done
 """
-    azure.AzCli(serviceConnection, "Run cluster loader 2", script)
+    azure.AzCli("Run cluster loader 2", script, serviceConnection = serviceConnection)
 }

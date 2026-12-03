@@ -5,7 +5,11 @@ import lib.steps.azure
 # konnectivity-agent: the tunnel from control plane to nodes works, exercised
 # via kubectl exec against a temporary pod. For pod/controller health, pair with
 # ValidateWorkloadHealth(kind="deployment", name="konnectivity-agent", namespace="kube-system").
-ValidateKonnectivityAgent = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+ValidateKonnectivityAgent = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate konnectivity-agent"
     script = """
 set +e
@@ -26,5 +30,5 @@ if [ "$exec_out" != "pong" ]; then
 fi
 echo "konnectivity-agent validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

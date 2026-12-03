@@ -61,5 +61,5 @@ if [ "$final" != "complete" ]; then
     exit 1
 fi
 """
-    azure.AzCli(serviceConnection, displayName if displayName != Undefined else "Wait for k8s job to finish: ${jobName}", script, continueOnError=continueOnError)
+    azure.AzCli(displayName if displayName != Undefined else "Wait for k8s job to finish: ${jobName}", script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

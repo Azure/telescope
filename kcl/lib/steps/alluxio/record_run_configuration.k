@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # RecordedNodePool is a pool written to configuration.json with its VM size's published network
@@ -113,7 +114,22 @@ POSIX_BENCHMARK = RecordedBenchmark {
     clientImage = "telescope.azurecr.io/elbencho:v3.0-37"
 }
 
-RecordRunConfiguration = lambda serviceConnection: str, registryName: str, registrySubscription: str, alluxioImage: str, operatorImage: str, operatorChart: str, subscription: str, resourceGroup: str, cluster: str, location: str, storageAccount: str, workDir: str, resultDir: str, benchmark: RecordedBenchmark = WARP_BENCHMARK -> steps.Step {
+RecordRunConfiguration = lambda \
+    registryName: str, \
+    registrySubscription: str, \
+    alluxioImage: str, \
+    operatorImage: str, \
+    operatorChart: str, \
+    subscription: str, \
+    resourceGroup: str, \
+    cluster: str, \
+    location: str, \
+    storageAccount: str, \
+    workDir: str, \
+    resultDir: str, \
+    benchmark: RecordedBenchmark = WARP_BENCHMARK, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     registryHost = registryName + ".azurecr.io/"
     assert benchmark.clientImage == "" or benchmark.clientImage.startswith(registryHost), "clientImage must be in ${registryHost}, got ${benchmark.clientImage}"
     assert benchmark.clientImage == "" or benchmark.clientImage.endswith(benchmark.clientVersion), "clientImage ${benchmark.clientImage} must carry clientVersion ${benchmark.clientVersion}"
@@ -125,7 +141,6 @@ client_digest="$(az acr repository show \\
 images="$(jq --arg image "${benchmark.clientImage}" --arg digest "$client_digest" '. + {($image): $digest}' <<< "$images")"
 """ if benchmark.clientImage else ""
     azure.AzCli(
-        serviceConnection
         "Record run configuration and image digests"
         ShellSetup(workDir, resultDir) + """
 alluxio_image="${alluxioImage}"
@@ -164,6 +179,7 @@ jq -n \\
         worker_nodes: {count: ${benchmark.nodePools.worker.pool.count}, sku: "${benchmark.nodePools.worker.pool.sku}", max_egress_mbps_per_vm: ${benchmark.nodePools.worker.maxEgressMbpsPerVm}},
         client_nodes: {count: ${benchmark.nodePools.client.pool.count}, sku: "${benchmark.nodePools.client.pool.sku}", max_egress_mbps_per_vm: ${benchmark.nodePools.client.maxEgressMbpsPerVm}}
     }' > "${resultDir}/configuration.json"
-"""
+""",
+        serviceConnection = serviceConnection
     )
 }

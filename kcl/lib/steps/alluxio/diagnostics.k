@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # Pod states of the Alluxio and operator namespaces; no logs, no secrets. Runs even when the job failed.
@@ -6,7 +7,12 @@ import lib.steps.azure
 # "<namespace>/<pod name prefix>", in resultDir/diagnostics. A SAS signature in them is replaced, because the
 # results are published; a description shows Secret references, not their values. A namespace or pod that no
 # longer exists is skipped.
-CollectDiagnostics = lambda serviceConnection: str, workDir: str, resultDir: str, logPods: [str] = [] -> steps.Step {
+CollectDiagnostics = lambda \
+    workDir: str, \
+    resultDir: str, \
+    logPods: [str] = [], \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     selectors = " ".join(['"${selector}"' for selector in logPods])
     logShell = """
 mkdir -p "${resultDir}/diagnostics"
@@ -27,7 +33,6 @@ for selector in ${selectors}; do
 done
 """ if logPods else ""
     azure.AzCli(
-        serviceConnection
         "Collect safe deployment diagnostics"
         ShellSetup(workDir, resultDir) + """
 if [[ ! -s "$KUBECONFIG" ]]; then
@@ -49,6 +54,7 @@ jq -s 'add' "${workDir}/diagnostics-alx-ns.json" "${workDir}/diagnostics-alluxio
     > "${resultDir}/diagnostics.json"
 """ + logShell
         condition = "always()"
-        stepName = "alluxio_diagnostics"
+        stepName = "alluxio_diagnostics",
+        serviceConnection = serviceConnection
     )
 }

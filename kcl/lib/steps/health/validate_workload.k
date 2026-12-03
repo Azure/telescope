@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # ValidateWorkloadHealth validates that a Kubernetes controller workload
@@ -14,13 +15,13 @@ import lib.steps.azure
 # `namespace` and check each, then check every pod. Use it for namespaces you
 # own; avoid for system namespaces.
 ValidateWorkloadHealth = lambda \
-    serviceConnection: str, \
     kind: "deployment" | "statefulset" | "daemonset" | "*", \
     name: str = "", \
     namespace: str = "default", \
     errorPatterns: str = "panic|fatal", \
     displayName: str = "", \
-    continueOnError: bool = True \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert (kind == "*" and name == "") or (kind != "*" and name != ""), \
         "name must be empty when kind=='*' and non-empty otherwise (got kind='${kind}', name='${name}')"
@@ -169,5 +170,5 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "Validation passed for ${desc}"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # NodePool describes a single AKS node pool: a unique pool name, the VM SKU,
 # the desired node count, and optional taint/labels. Setting minCount and
@@ -62,7 +63,14 @@ create_node_pool() {
 }
 """
 
-CreateNodePool = lambda serviceConnection: str, cluster: str, resourceGroup: str, subscription: str, pool: NodePool, noWait: bool = False -> steps.Step {
+CreateNodePool = lambda \
+    cluster: str, \
+    resourceGroup: str, \
+    subscription: str, \
+    pool: NodePool, \
+    noWait: bool = False, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     flagDecision = [
         "--node-taints ${pool.taintPrefix}=true:NoSchedule" if pool.taintPrefix else "",
         "--labels \"${pool.labels}\"" if pool.labels else "",
@@ -90,7 +98,7 @@ create_node_pool \\
   --mode User \\
   ${flags}
 """
-    AzCli(serviceConnection, "Create node pool ${pool.name}", script)
+    AzCli("Create node pool ${pool.name}", script, serviceConnection = serviceConnection)
 }
 
 # CreateNodePoolsFromPipelineParameter splits a pipeline-provided node count
@@ -104,7 +112,7 @@ create_node_pool \\
 #       default = 14997
 #   }
 #   azure.CreateNodePoolsFromPipelineParameter(
-#       SERVICE_CONNECTION, CLUSTER_NAME, RESOURCE_GROUP, SUBSCRIPTION_ID,
+#       CLUSTER_NAME, RESOURCE_GROUP, SUBSCRIPTION_ID,
 #       "Standard_D4s_v3",
 #       totalNodesParameterName = "\${{ parameters.total_nodes }}"
 #   )
@@ -112,7 +120,6 @@ create_node_pool \\
 # Azure DevOps replaces the expression with the selected count before execution.
 # For a node count known during KCL generation, use PlanNodePools and CreateNodePool.
 CreateNodePoolsFromPipelineParameter = lambda \
-    serviceConnection: str, \
     cluster: str, \
     resourceGroup: str, \
     subscription: str, \
@@ -122,7 +129,8 @@ CreateNodePoolsFromPipelineParameter = lambda \
     namePrefix: str = "workerpool", \
     vnetSubnetId: str = "", \
     osSKU: str = "", \
-    linuxOsConfig: str = "" \
+    linuxOsConfig: str = "", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert maxNodesPerPool > 0, "maxNodesPerPool must be positive"
     assert namePrefix, "namePrefix must not be empty"
@@ -176,7 +184,7 @@ while [ "$remaining" -gt 0 ]; do
   pool_index=$((pool_index + 1))
 done
 """
-    AzCli(serviceConnection, "Create node pools from pipeline parameter", script)
+    AzCli("Create node pools from pipeline parameter", script, serviceConnection = serviceConnection)
 }
 
 # PlanNodePools expands a {sku: totalNodes} map into an ordered list of

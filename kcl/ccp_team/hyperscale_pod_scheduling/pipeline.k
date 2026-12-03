@@ -77,48 +77,39 @@ az aks create \\
                 displayName = "Install kubelogin"
             },
             azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
             azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Create cluster",
                 createClusterScript),
             azure.WaitForClusterSucceeded(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID),
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 CL2_POOL),
             azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli"),
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 kwokPool),
             *k8s.CreateKwokNodes(
-              const.DEFAULT_SERVICE_CONNECTION,
               nodeCount,
               params = {
                 "node-manifest-path": "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml"
@@ -128,14 +119,11 @@ az aks create \\
                 "pod-play-stage-parallelism": "500"
               }),
             k8s.RunClusterLoader2(
-                const.DEFAULT_SERVICE_CONNECTION,
                 CL2_NAMESPACE,
                 manifest = cl2Manifest),
             k8s.PrintCl2PodLogs(
-                const.DEFAULT_SERVICE_CONNECTION,
                 CL2_NAMESPACE),
             azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

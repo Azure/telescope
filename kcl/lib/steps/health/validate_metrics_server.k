@@ -1,10 +1,15 @@
 import azure_pipelines.ap.steps
+import lib.const
 import lib.steps.azure
 
 # metrics-server: `kubectl top nodes` returns CPU/memory metrics. For
 # pod/controller health, pair with
 # ValidateWorkloadHealth(kind="deployment", name="metrics-server", namespace="kube-system").
-ValidateMetricsServer = lambda serviceConnection: str, displayName: str = "", continueOnError: bool = True -> steps.Step {
+ValidateMetricsServer = lambda \
+    displayName: str = "", \
+    continueOnError: bool = True, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     title = displayName if displayName else "Validate metrics-server"
     script = """
 set +e
@@ -37,5 +42,5 @@ if [ "$failures" -gt 0 ]; then
 fi
 echo "metrics-server validation passed"
 """
-    azure.AzCli(serviceConnection, title, script, continueOnError=continueOnError)
+    azure.AzCli(title, script, continueOnError=continueOnError, serviceConnection = serviceConnection)
 }

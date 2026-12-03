@@ -1,6 +1,14 @@
 import azure_pipelines.ap.steps
+import lib.const
 
-CreateResourceGroup = lambda serviceConnection: str, name: str, location: str, subscription: str, tags: str = "", condition: str = Undefined -> steps.Step {
+CreateResourceGroup = lambda \
+    name: str, \
+    location: str, \
+    subscription: str, \
+    tags: str = "", \
+    condition: str = Undefined, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     script = """
 az group create \\
   --name "${name}" \\
@@ -9,13 +17,18 @@ az group create \\
 ${"--tags " + tags if tags else ""}
 """
     AzCli(
-        serviceConnection,
         "Create resource group in ${location} (${subscription})",
         script,
-        condition = condition)
+        condition = condition,
+        serviceConnection = serviceConnection)
 }
 
-DeleteResourceGroup = lambda serviceConnection: str, name: str, subscription: str, condition: str = "always()" -> steps.Step {
+DeleteResourceGroup = lambda \
+    name: str, \
+    subscription: str, \
+    condition: str = "always()", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     # Azure platform-initiated rolling upgrades (e.g. "VM Agent Rolling Upgrade")
     # block deletion with a 409 ResourceGroupDeletionBlocked / OperationNotAllowed
     # error. Cancel in-progress VMSS rolling upgrades in the AKS node (MC_)
@@ -46,8 +59,8 @@ done
 az group delete --name "${name}" --subscription "${subscription}" --yes
 """
     AzCli(
-        serviceConnection,
         "Delete resource group (${subscription})",
         script,
-        condition = condition)
+        condition = condition,
+        serviceConnection = serviceConnection)
 }

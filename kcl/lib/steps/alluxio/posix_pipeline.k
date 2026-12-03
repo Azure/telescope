@@ -57,7 +57,7 @@ fi
 # RAID0 on the NVMe disks, which the page store needs. The guard lives here, not in the shared PrepareWorkerNvme,
 # so the S3 read pipeline's step stays as it is.
 PreparePosixWorkerNvme = lambda manifest: str, workDir: str, resultDir: str, workerCount: int, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
-    PosixFailureMarker(InsertAfterSetup(PrepareWorkerNvme(serviceConnection, manifest, workDir, resultDir, workerCount), S3ReadShellSetup(workDir, resultDir), """
+    PosixFailureMarker(InsertAfterSetup(PrepareWorkerNvme(manifest, workDir, resultDir, workerCount, serviceConnection = serviceConnection), S3ReadShellSetup(workDir, resultDir), """
 worker_nodes="$(kubectl get nodes --selector agentpool=workerpool -o json)" || fail "could not list the workerpool nodes"
 labelled="$(jq -r '[.items[] | select(.metadata.labels["dacs.azure.com/processing-unit"] != null) | .metadata.name] | join(" ")' <<< "$worker_nodes")" ||
     fail "could not read the labels of the workerpool nodes"
@@ -73,7 +73,7 @@ prereq_on_workers="$(jq -r --argjson nodes "$(jq -c '[.items[].metadata.name]' <
 # CreateAlluxioCluster with the cache node count put into the POSIX_CACHE_COUNT placeholder of manifest
 # (cluster.yaml), in a copy under workDir.
 CreatePosixAlluxioCluster = lambda alluxioImage: str, manifest: str, licenseManifest: str, workDir: str, resultDir: str, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
-    InsertAfterSetup(CreateAlluxioCluster(serviceConnection, alluxioImage, "${workDir}/cluster.yaml", licenseManifest, workDir, resultDir), ShellSetup(workDir, resultDir), """
+    InsertAfterSetup(CreateAlluxioCluster(alluxioImage, "${workDir}/cluster.yaml", licenseManifest, workDir, resultDir, serviceConnection = serviceConnection), ShellSetup(workDir, resultDir), """
 sed "s|POSIX_CACHE_COUNT|${POSIX_CACHE_COUNT}|" "${manifest}" > "${workDir}/cluster.yaml"
 ! grep -q POSIX_CACHE_COUNT "${workDir}/cluster.yaml" || fail "the POSIX_CACHE_COUNT placeholder is still in the cluster manifest"
 """)
@@ -85,7 +85,6 @@ sed "s|POSIX_CACHE_COUNT|${POSIX_CACHE_COUNT}|" "${manifest}" > "${workDir}/clus
 # PrepareAlluxioFuseClients step that follows creates the elbencho pods again under the same names.
 EndDacsPhase = lambda workDir: str, resultDir: str, serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION -> steps.Step {
     azure.AzCli(
-        serviceConnection
         "Remove the DACS clients, volume and cache"
         PosixShellSetup(workDir, resultDir) + """
 # 300 s bounds each deletion: a pod waits for its BlobFuse2 unmount, the Cache for its server pods.
@@ -103,7 +102,8 @@ while :; do
     sleep 10
 done
 """
-        stepName = "posix_end_dacs"
+        stepName = "posix_end_dacs",
+        serviceConnection = serviceConnection
     )
 }
 
@@ -145,7 +145,6 @@ ${counterArgs}    'include "checks";
 """
     }
     azure.AzCli(
-        serviceConnection
         "Summarize the POSIX read results"
         PosixShellSetup(workDir, resultDir) + """
 jq -c 'select(.group != "hot" or .rep == "all")' "$POSIX_RESULT/index.jsonl" > "$POSIX_WORK/egress-index.jsonl"
@@ -294,6 +293,7 @@ missing="$(jq -r '[to_entries[] | select(.value == null) | .key] | join(", ")' "
 [[ -z "$missing" ]] || fail "could not read the version of $missing; see versions.json"
 """
         stepName = "posix_summary"
-        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES
+        timeoutInMinutes = POSIX_STEP_TIMEOUT_MINUTES,
+        serviceConnection = serviceConnection
     )
 }

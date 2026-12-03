@@ -49,22 +49,18 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 displayName = "Install kubelogin"
             },
             azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 LOCATION
             ),
             azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 LOCATION,
                 SUBSCRIPTION_ID
             ),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Create cluster",
                 createClusterScript),
             azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -74,7 +70,6 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 script = 'kubelogin convert-kubeconfig -l azurecli --kubeconfig "${KUBECONFIG_PATH}"'
             },
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION,
                 CLUSTER,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
@@ -85,7 +80,6 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 }),
             kperf.InstallRunkperf(RUNNER_IMAGE),
             kperf.RunKperfBenchmark(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "list_configmaps",
                 BENCHMARK_ARGS,
                 flowcontrol,
@@ -93,7 +87,6 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 RUNNER_IMAGE,
                 RESULT_PATH),
             kperf.CollectKperfResult(
-                const.DEFAULT_SERVICE_CONNECTION,
                 SUBSCRIPTION_ID,
                 RESOURCE_GROUP,
                 CLUSTER,
@@ -101,12 +94,10 @@ makeBenchmarkJob = lambda flowcontrol: str, flowcontrolLabel: str -> job.Job {
                 flowcontrol,
                 inputPath = RESULT_PATH),
             common.UploadResult(
-                const.DEFAULT_SERVICE_CONNECTION,
                 const.DEFAULT_STORAGE_ACCOUNT,
                 const.DEFAULT_STORAGE_SUBSCRIPTION_ID,
                 const.DEFAULT_STORAGE_CONTAINER),
             azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID)
         ]

@@ -66,12 +66,10 @@ makeIngestionJob = lambda jobName: str, displayName: str, dataType: str, namespa
                 displayName = "Install kubelogin"
             },
             azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "$(CLUSTER)",
                 "$(RESOURCE_GROUP)",
                 SUBSCRIPTION_ID),
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION,
                 "Convert kubeconfig to Entra ID login",
                 "kubelogin convert-kubeconfig -l azurecli"),
             kperf.InstallRunkperf(RUNNER_IMAGE),
@@ -79,8 +77,7 @@ makeIngestionJob = lambda jobName: str, displayName: str, dataType: str, namespa
                 dataType=dataType,
                 namespace=namespace,
                 name="$(System.JobId)",
-                totalGiB=totalGiB,
-                serviceConnection=const.DEFAULT_SERVICE_CONNECTION),
+                totalGiB=totalGiB),
         ]
     }
 }
@@ -145,24 +142,20 @@ output = ap.Pipeline {
             steps = [
                 Bootstrap(),
                 azure.Login(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     SUBSCRIPTION_ID,
                     LOCATION
                 ),
                 azure.CreateResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     RESOLVED_RESOURCE_GROUP,
                     LOCATION,
                     SUBSCRIPTION_ID,
                     condition="and(succeeded(), not(${USE_EXISTING_CLUSTER}))"
                 ),
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Create cluster",
                     createClusterScript,
                     condition="and(succeeded(), not(${USE_EXISTING_CLUSTER}))"),
                 azure.WaitForClusterSucceeded(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     RESOLVED_CLUSTER,
                     RESOLVED_RESOURCE_GROUP,
                     SUBSCRIPTION_ID),
@@ -209,13 +202,11 @@ echo "##vso[task.setvariable variable=BENCHMARK_START_TIME;isOutput=true]$START_
             }
             steps = [
                 asi_dashboard.PrintAsiDashboardUrl(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER)",
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     startTime="$(BENCHMARK_START_TIME)"),
                 azure.DeleteResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(RESOURCE_GROUP)",
                     SUBSCRIPTION_ID,
                     condition="and(always(), not(${USE_EXISTING_CLUSTER}), not(\${{ parameters.keep_cluster }}))")

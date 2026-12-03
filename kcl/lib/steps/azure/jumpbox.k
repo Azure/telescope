@@ -1,4 +1,5 @@
 import azure_pipelines.ap.steps
+import lib.const
 
 # Match RunClusterLoader2's cutoff. With the default 30-second poll interval, this tolerates
 # about 10 minutes of transient API-server failures without allowing an indefinite wait.
@@ -53,7 +54,6 @@ DEFAULT_AKS_JUMPBOX_ROLES = [
 # NSG rule is created. `--generate-ssh-keys` is kept only to satisfy `az vm create`'s Linux auth
 # requirement; the generated key on the agent is unused.
 CreateJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     name: str, \
@@ -63,7 +63,8 @@ CreateJumpbox = lambda \
     vmSize: str = "Standard_D16ds_v5", \
     image: str = "Ubuntu2204", \
     cloudInit: str = DEFAULT_JUMPBOX_CLOUD_INIT, \
-    roles: [RoleAssignment] = DEFAULT_AKS_JUMPBOX_ROLES \
+    roles: [RoleAssignment] = DEFAULT_AKS_JUMPBOX_ROLES, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     rgScopeExpr = "$(az group show --name \"${resourceGroup}\" --subscription \"${subscription}\" --query id -o tsv)"
     roleAssignments = "\n".join([
@@ -119,7 +120,7 @@ JUMPBOX_PRINCIPAL_ID=$(az vm identity assign \\
   --subscription "${subscription}" \\
   --query systemAssignedIdentity -o tsv)
 ${roleAssignments}"""
-    AzCli(serviceConnection, "Create jumpbox ${name}", script)
+    AzCli("Create jumpbox ${name}", script, serviceConnection = serviceConnection)
 }
 
 # Bash function reused by UploadTextFileToJumpbox, RunScriptOnJumpbox,
@@ -159,12 +160,12 @@ run_script_on_jumpbox() {
 """
 
 UploadTextFileToJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
     localFile: str, \
-    remoteFile: str \
+    remoteFile: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     script = """
 ${_RUN_SCRIPT_ON_JUMPBOX_FUNCTION}
@@ -205,16 +206,16 @@ REMOTE_SCRIPT
 fi
 echo "$run_command_output"
 """
-    AzCli(serviceConnection, "Upload ${localFile} to jumpbox", script)
+    AzCli("Upload ${localFile} to jumpbox", script, serviceConnection = serviceConnection)
 }
 
 RunScriptOnJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
     displayName: str, \
-    command: str \
+    command: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     script = """
 ${_RUN_SCRIPT_ON_JUMPBOX_FUNCTION}
@@ -232,28 +233,27 @@ REMOTE_SCRIPT
 fi
 echo "$run_command_output"
 """
-    AzCli(serviceConnection, displayName, script)
+    AzCli(displayName, script, serviceConnection = serviceConnection)
 }
 
 ApplyManifestOnJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
-    manifest: str \
+    manifest: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> [steps.Step] {
     remoteManifest = "/var/tmp/telescope/$(Build.BuildId)/manifest.yaml"
     [
         UploadTextFileToJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
             manifest,
-            remoteManifest
+            remoteManifest,
+            serviceConnection = serviceConnection
         ),
         RunScriptOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
@@ -263,17 +263,18 @@ export KUBECONFIG=/var/tmp/telescope-kubeconfig
 test -s "$KUBECONFIG"
 trap 'rm -f "${remoteManifest}"' EXIT
 kubectl apply -f "${remoteManifest}"
-"""
+""",
+            serviceConnection = serviceConnection
         ),
     ]
 }
 
 _WaitForClusterLoader2CompletionOnJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
-    pollIntervalSeconds: int = 30 \
+    pollIntervalSeconds: int = 30, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
     assert pollIntervalSeconds > 0, "pollIntervalSeconds must be positive"
     script = """
@@ -329,29 +330,28 @@ REMOTE_SCRIPT
   sleep ${pollIntervalSeconds}
 done
 """
-    AzCli(serviceConnection, "Wait for ClusterLoader2 completion from jumpbox", script)
+    AzCli("Wait for ClusterLoader2 completion from jumpbox", script, serviceConnection = serviceConnection)
 }
 
 RunClusterLoader2OnJumpbox = lambda \
-    serviceConnection: str, \
     subscription: str, \
     resourceGroup: str, \
     vmName: str, \
     cl2ConfigFile: str, \
-    pollIntervalSeconds: int = 30 \
+    pollIntervalSeconds: int = 30, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> [steps.Step] {
     remoteCl2ConfigFile = "/var/tmp/telescope/$(Build.BuildId)/cl2.yaml"
     [
         UploadTextFileToJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
             cl2ConfigFile,
-            remoteCl2ConfigFile
+            remoteCl2ConfigFile,
+            serviceConnection = serviceConnection
         ),
         RunScriptOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
@@ -363,14 +363,15 @@ test -s "${remoteCl2ConfigFile}"
 trap 'rm -f "${remoteCl2ConfigFile}"' EXIT
 kubectl create namespace "clusterloader2" --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f "${remoteCl2ConfigFile}"
-"""
+""",
+            serviceConnection = serviceConnection
         ),
         _WaitForClusterLoader2CompletionOnJumpbox(
-            serviceConnection,
             subscription,
             resourceGroup,
             vmName,
-            pollIntervalSeconds
+            pollIntervalSeconds,
+            serviceConnection
         ),
     ]
 }

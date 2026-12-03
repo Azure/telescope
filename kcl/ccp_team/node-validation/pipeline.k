@@ -28,18 +28,15 @@ benchmarkJob = lambda region: str -> job.Job {
                 displayName = "Install kubelogin"
             }
             azure.Login(
-                const.DEFAULT_SERVICE_CONNECTION
                 const.DEFAULT_SUBSCRIPTION_ID
                 region
             )
             azure.CreateResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
                 cluster
                 region
                 const.DEFAULT_SUBSCRIPTION_ID
             )
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
                 "Create Standard-tier cluster"
                 """
 az aks create \\
@@ -70,21 +67,18 @@ az aks create \\
 """
             )
             azure.CreateNodePool(
-                const.DEFAULT_SERVICE_CONNECTION
                 cluster
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 workerPool
             )
             azure.GetCredentials(
-                const.DEFAULT_SERVICE_CONNECTION
                 cluster
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 file=KUBECONFIG
             )
             azure.AzCli(
-                const.DEFAULT_SERVICE_CONNECTION
                 "Wait for NoSchedule taint clearance"
                 """
 kubelogin convert-kubeconfig -l azurecli --kubeconfig "${KUBECONFIG}"
@@ -93,7 +87,6 @@ bash "$(Build.SourcesDirectory)/kcl/ccp_team/node-validation/wait-for-taint-clea
 """
             )
             azure.DeleteResourceGroup(
-                const.DEFAULT_SERVICE_CONNECTION
                 cluster
                 const.DEFAULT_SUBSCRIPTION_ID
                 condition="and(always(), not(and(\${{ parameters.keep_failed_cluster }}, failed())))"

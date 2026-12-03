@@ -1,7 +1,17 @@
 import azure_pipelines.ap.steps
+import lib.const
 
-CreateVNet = lambda serviceConnection: str, resourceGroup: str, name: str, addressPrefixes: str, subscription: str, assignee: str = "" -> steps.Step {
-    AzCli(serviceConnection, "Create VNet ${name}", """
+CreateVNet = lambda \
+    resourceGroup: str, \
+    name: str, \
+    addressPrefixes: str, \
+    subscription: str, \
+    assignee: str = "", \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
+    AzCli(
+        "Create VNet ${name}",
+        """
 az network vnet create \\
   --resource-group "${resourceGroup}" \\
   --name "${name}" \\
@@ -20,13 +30,24 @@ az role assignment create \\
   --assignee-object-id "${assignee}" \\
   --assignee-principal-type ServicePrincipal \\
   --subscription "${subscription}"
-""" if assignee else ""))
+""" if assignee else ""),
+        serviceConnection = serviceConnection
+    )
 }
 
-CreateSubnet = lambda serviceConnection: str, resourceGroup: str, vnetName: str, name: str, addressPrefixes: str, subscription: str -> steps.Step {
+CreateSubnet = lambda \
+    resourceGroup: str, \
+    vnetName: str, \
+    name: str, \
+    addressPrefixes: str, \
+    subscription: str, \
+    serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
+    -> steps.Step {
     # Azure Pipelines step names only support alphanumeric characters and underscores.
     subnetStepName = "createSubnet_${name.replace('-', '_').replace('.', '_')}"
-    AzCli(serviceConnection, "Create subnet ${name}", """
+    AzCli(
+        "Create subnet ${name}",
+        """
 az network vnet subnet create \\
   --resource-group "${resourceGroup}" \\
   --vnet-name "${vnetName}" \\
@@ -41,5 +62,8 @@ SUBNET_ID=$(az network vnet subnet show \\
   --subscription "${subscription}" \\
   --query id -o tsv)
 echo "##vso[task.setvariable variable=${name.upper()}_SUBNET_ID;isOutput=true]$SUBNET_ID"
-""", stepName=subnetStepName)
+""",
+        stepName=subnetStepName,
+        serviceConnection = serviceConnection
+    )
 }
