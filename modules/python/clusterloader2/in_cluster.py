@@ -117,6 +117,24 @@ exit 124
                         "serviceAccountName": name,
                         "restartPolicy": "Never",
                         "nodeSelector": {"kubernetes.io/os": "linux"},
+                        "tolerations": [{
+                            "key": "CriticalAddonsOnly",
+                            "operator": "Equal",
+                            "value": "true",
+                            "effect": "NoSchedule",
+                        }],
+                        "affinity": {
+                            "nodeAffinity": {
+                                "requiredDuringSchedulingIgnoredDuringExecution": {
+                                    "nodeSelectorTerms": [{
+                                        "matchExpressions": [{
+                                            "key": "karpenter.sh/nodepool",
+                                            "operator": "DoesNotExist",
+                                        }],
+                                    }],
+                                },
+                            },
+                        },
                         "containers": [{
                             "name": "cl2",
                             "image": image,
