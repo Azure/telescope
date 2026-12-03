@@ -141,9 +141,10 @@ logs in to a Microsoft Entra ID cluster as the pipeline's service connection. Th
 
 1. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
    1. creates the SANs and volume groups that do not exist yet;
-   2. for up to five rounds, lists the volumes that are not Succeeded yet, deletes the Failed
-      ones, creates the ones not found, and waits for them to be Succeeded or Failed;
-   3. writes one line per volume (names and iSCSI target) to a file for the next step.
+   2. lists the volumes of the volume groups to see what already exists;
+   3. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them
+      to be Succeeded or Failed;
+   4. writes one line per volume (names and iSCSI target) to a file for the next step.
 2. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
    a time, and waits up to an hour for every PVC to be Bound.
 

@@ -38,12 +38,10 @@ prepareCluster = [
         displayName = "Install kubelogin"
     }
     azure.GetCredentials(
-        const.DEFAULT_SERVICE_CONNECTION,
         "$(CLUSTER_NAME)",
         "$(CLUSTER_RESOURCE_GROUP)",
         "$(CLUSTER_SUBSCRIPTION)")
     azure.AzCli(
-        const.DEFAULT_SERVICE_CONNECTION,
         "Convert kubeconfig for Azure CLI login",
         "kubelogin convert-kubeconfig -l azurecli")
 ]

@@ -62,16 +62,15 @@ AVAILABILITY_ZONE = "2"
 # extended capacity, so only 3 TiB of it is bought as headroom for concurrent
 # attach and mount. Extended capacity covers the rest of the volumes' size.
 BASE_SIZE_TIB = 3
-# A round reads the volumes that are not Succeeded yet, deletes the Failed
-# ones, creates the ones not found and waits for the result. The first round
-# is the initial creation, the rest are repairs: ARM
+# A round deletes Failed volumes, creates the ones not found and waits for the
+# result. The first round is the initial creation, the rest are repairs: ARM
 # accepts a volume and then reports it Failed often enough to need them. In a
 # run of 100 volumes, 12 were Failed after the first round and the second
 # repaired them all. 5 is an untuned bound that ends a run nothing can repair.
 WRITE_ROUNDS = 5
 # How long one wait_for_states call waits for accepted writes to finish.
 # Untuned: the whole run of 100 volumes, SAN creation included, took under 6
-# minutes. Volumes still not finished after it go to the next round.
+# minutes. A volume still not finished after it fails the run.
 WAIT_TIMEOUT_SECONDS = 1_800
 # Each poll costs one List call per volume group that still has pending volumes.
 WAIT_POLL_SECONDS = 20
@@ -213,7 +212,7 @@ def plan_resources(
     return san_paths, group_paths, volumes
 
 
-async def ensure_parent(
+async def ensure_resource(
     operations: ElasticSansOperations | VolumeGroupsOperations,
     path: tuple[str, ...],
     resource: models.ElasticSan | models.VolumeGroup,
@@ -254,7 +253,7 @@ async def ensure_parents(
         ),
     )
     for san_path in san_paths:
-        await ensure_parent(sans.elastic_sans, san_path, san)
+        await ensure_resource(sans.elastic_sans, san_path, san)
     # Only the cluster's node subnets can reach the volumes.
     group = models.VolumeGroup(
         properties=models.VolumeGroupProperties(
@@ -271,7 +270,7 @@ async def ensure_parents(
         )
     )
     for group_path in group_paths:
-        await ensure_parent(sans.volume_groups, group_path, group)
+        await ensure_resource(sans.volume_groups, group_path, group)
 
 
 async def delete_volumes(
@@ -339,7 +338,7 @@ async def wait_for_states(
     of `states`.
 
     Returns at the timeout as well, leaving stragglers in whatever state they
-    were last seen; the next reconcile round reads them again.
+    were last seen; reconcile fails the run for the ones that are not Succeeded.
     """
     deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
     pending = volumes
@@ -374,17 +373,16 @@ async def wait_for_states(
 
 async def reconcile(sans: ElasticSanMgmtClient, volumes: list[Volume]) -> None:
     """Drive every volume to Succeeded, recreating the ones ARM failed."""
+    # Read what already exists before writing anything. On a new cluster every
+    # volume is NotFound. A run that is queued again finds the volumes of the
+    # earlier run, and waits for the ones that run left in progress.
+    await wait_for_states(sans, volumes, (SUCCEEDED, FAILED, NOT_FOUND))
     for round_number in range(1, WRITE_ROUNDS + 1):
         unfinished = [volume for volume in volumes if volume.state != SUCCEEDED]
         if not unfinished:
             return
-        # Read what exists before writing anything, and give the volumes that
-        # are still being created or deleted time to finish. The first round
-        # reads every volume: on a new cluster all are NotFound, and a run that
-        # is queued again finds the volumes of the earlier run.
-        await wait_for_states(sans, unfinished, (SUCCEEDED, FAILED, NOT_FOUND))
         states = Counter(volume.state for volume in unfinished)
-        print(f"[reconcile] round={round_number} states={dict(states)}", flush=True)
+        print(f"[reconcile] round={round_number} unfinished={dict(states)}", flush=True)
 
         deleted = await delete_volumes(
             sans, [volume for volume in unfinished if volume.state == FAILED]

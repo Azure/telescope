@@ -47,25 +47,21 @@ output = ap.Pipeline {
             steps = [
                 resolveCluster
                 azure.CreateResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_RESOURCE_GROUP)",
                     "southeastasia",
                     "$(CLUSTER_SUBSCRIPTION)")
                 azure.CreateVNet(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_RESOURCE_GROUP)",
                     "aks-vnet",
                     "10.224.0.0/12",
                     "$(CLUSTER_SUBSCRIPTION)")
                 azure.CreateSubnet(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_RESOURCE_GROUP)",
                     "aks-vnet",
                     "nodes",
                     "10.224.0.0/20",
                     "$(CLUSTER_SUBSCRIPTION)")
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Create AKS cluster",
                     """
 # --enable-azure-container-storage needs this extension, and so does
@@ -104,7 +100,6 @@ az aks create \\
                 # TARGET_TOTAL on each node. maxPods is 250 because a
                 # node also runs system Pods.
                 azure.CreateNodePool(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_NAME)",
                     "$(CLUSTER_RESOURCE_GROUP)",
                     "$(CLUSTER_SUBSCRIPTION)",
@@ -116,7 +111,6 @@ az aks create \\
                         vnetSubnetId = "$(createSubnet_nodes.NODES_SUBNET_ID)"
                     })
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Let the CSI driver use the Elastic SANs",
                     """
 # The Elastic SAN CSI driver calls Azure as the kubelet identity, and the SANs
@@ -135,7 +129,6 @@ az role assignment create \\
     --scope "/subscriptions/$(CLUSTER_SUBSCRIPTION)/resourceGroups/$node_resource_group"
 """)
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Raise CSI sidecar memory limits",
                     """
 # With their default memory limits the CSI sidecars are OOM-killed once the
@@ -174,7 +167,6 @@ python3 -m pip install \\
                 }
                 common.RecordCurrentTime("PROVISION_START_TIME")
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Provision Elastic SAN volumes",
                     """
 python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/py/provision.py" \\
@@ -185,7 +177,6 @@ python3 "$(Build.SourcesDirectory)/kcl/ccp_team/elastic_san_static_volume_scale/
                 # Also the time provisioning ended.
                 common.RecordCurrentTime("BIND_START_TIME")
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Bind PV/PVCs",
                     """
 # One trace line per command would bury the log under the per-volume loop.
@@ -233,7 +224,6 @@ kubectl wait persistentvolumeclaims \\
             steps = prepareCluster + [
                 common.RecordCurrentTime("ATTACH_START_TIME")
                 azure.AzCli(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "Create Deployments and wait for Pod Ready",
                     """
 # One trace line per command would bury the log under the per-volume loop.
@@ -278,7 +268,6 @@ kubectl wait deployments \\
             steps = [
                 resolveCluster
                 azure.DeleteResourceGroup(
-                    const.DEFAULT_SERVICE_CONNECTION,
                     "$(CLUSTER_RESOURCE_GROUP)",
                     "$(CLUSTER_SUBSCRIPTION)",
                     # Not the default always(): without a resolved
