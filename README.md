@@ -54,7 +54,7 @@ kcl mod init
 Add the Telescope library as dependencies:
 
 ```bash
-kcl mod add telescope --git https://github.com/Azure/telescope --tag v2.0.0
+kcl mod add telescope --git https://github.com/Azure/telescope --tag v2.3.0
 ```
 
 ### 2. Write your pipeline
