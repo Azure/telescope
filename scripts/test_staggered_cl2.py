@@ -1,0 +1,212 @@
+"""Exercise the generated CL2 runner without an Azure or Kubernetes connection."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCENARIO = ROOT / "kcl/ccp_team/hyperscale_apiserver_executing_seats"
+FAKE_TOOLS = """#!/usr/bin/env python3
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+
+command = Path(sys.argv[0]).name
+args = sys.argv[1:]
+output = ""
+status = 0
+with open(os.environ["CL2_TEST_STATE"], "r+") as stream:
+    fcntl.flock(stream, fcntl.LOCK_EX)
+    state = json.load(stream)
+    if command == "date":
+        if "-d" in args:
+            timestamp = args[args.index("-d") + 1]
+            output = str(int(datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()))
+        else:
+            output = str(state["clock"])
+    elif command == "sleep":
+        state["clock"] += int(args[0])
+    elif command == "kubectl":
+        if args[0] == "create" and "--dry-run=client" in args:
+            if args[1] == "namespace":
+                output = "namespace manifest"
+            else:
+                path = args[args.index("-f") + 1]
+                namespace = "clusterloader2-second" if "second" in path else "clusterloader2"
+                output = "cl2 " + namespace
+        elif args[0] == "apply":
+            path = args[args.index("-f") + 1]
+            if path == "-":
+                sys.stdin.read()
+            else:
+                namespace = "clusterloader2-second" if "second" in path else "clusterloader2"
+                state["events"].append(["apply", namespace, state["clock"]])
+                if namespace == "clusterloader2-second":
+                    state["secondAttempted"] = True
+                    if state.get("secondApplyFails"):
+                        status = 1
+        elif args[:2] == ["get", "job"]:
+            namespace = next(a.split("=", 1)[1] for a in args if a.startswith("--namespace="))
+            if any("status.startTime" in a for a in args):
+                output = "1970-01-01T00:01:40Z"
+            elif any("status.conditions" in a for a in args):
+                condition = state["secondCondition" if namespace.endswith("-second") else "firstCondition"]
+                if condition == "after-second":
+                    condition = "Complete" if state.get("secondAttempted") else ""
+                output = condition
+                state["events"].append(["condition", namespace, condition])
+            else:
+                output = "status: {}"
+        elif args[:2] != ["get", "pods"]:
+            raise RuntimeError("Unexpected kubectl arguments: " + repr(args))
+    else:
+        raise RuntimeError("Unexpected tool: " + command)
+    stream.seek(0)
+    json.dump(state, stream)
+    stream.truncate()
+if output:
+    print(output)
+sys.exit(status)
+"""
+
+
+class TestStaggeredCl2(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pipeline = yaml.safe_load((SCENARIO / "pipeline.yaml").read_text())
+
+    def steps(self, tier):
+        return next(stage for stage in self.pipeline["stages"] if stage["stage"] == tier)["jobs"][0]["steps"]
+
+    def run_jobs(self, tier="H8", first="Complete", second="Complete", second_apply_fails=False):
+        step = next(step for step in self.steps(tier) if step.get("displayName") == "Run cluster loader 2")
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            tools = workspace / "bin"
+            tools.mkdir()
+            source = tools / "fake"
+            source.write_text(FAKE_TOOLS)
+            source.chmod(0o755)
+            for name in ("kubectl", "date", "sleep"):
+                (tools / name).symlink_to(source)
+            state_path = workspace / "state.json"
+            state_path.write_text(json.dumps({
+                "clock": 140,
+                "events": [],
+                "firstCondition": first,
+                "secondCondition": second,
+                "secondApplyFails": second_apply_fails,
+            }))
+            script = step["inputs"]["inlineScript"].replace("$(Pipeline.Workspace)", directory)
+            result = subprocess.run(
+                ["bash"],
+                input=script,
+                text=True,
+                capture_output=True,
+                timeout=20,
+                env={
+                    **os.environ,
+                    "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                    "CL2_TEST_STATE": str(state_path),
+                },
+            )
+            return result, json.loads(state_path.read_text())["events"]
+
+    def test_second_wave_launches_at_original_start_plus_thirty_minutes_for_either_first_outcome(self):
+        for condition, expected_status in (("Complete", 0), ("Failed", 1)):
+            with self.subTest(first=condition):
+                result, events = self.run_jobs(first=condition)
+                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                launches = [event for event in events if event[0] == "apply"]
+                self.assertEqual(launches, [
+                    ["apply", "clusterloader2", 140],
+                    ["apply", "clusterloader2-second", 1900],
+                ])
+                self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
+
+    def test_second_wave_failure_is_reported_after_first_wave_succeeds(self):
+        result, events = self.run_jobs(second="Failed")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(["condition", "clusterloader2", "Complete"], events)
+        self.assertIn(["condition", "clusterloader2-second", "Failed"], events)
+
+    def test_failed_second_launch_still_waits_for_first_wave(self):
+        result, events = self.run_jobs(first="after-second", second_apply_fails=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        second_launch = next(i for i, event in enumerate(events) if event[:2] == ["apply", "clusterloader2-second"])
+        first_completion = events.index(["condition", "clusterloader2", "Complete"])
+        self.assertGreater(first_completion, second_launch)
+
+    def test_single_wave_preserves_its_result_without_launching_another_job(self):
+        for condition, expected_status in (("Complete", 0), ("Failed", 1)):
+            with self.subTest(first=condition):
+                result, events = self.run_jobs(tier="H2", first=condition)
+                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                self.assertEqual([event for event in events if event[0] == "apply"], [
+                    ["apply", "clusterloader2", 140],
+                ])
+
+    def test_rendered_waves_are_isolated_and_fit_provisioned_pod_capacity(self):
+        render = next(step for step in self.steps("H8") if step.get("displayName") == "Render CL2 manifest")
+        create_kwok = next(step for step in self.steps("H8") if step.get("displayName") == "Create KWOK Nodes")["inputs"]["inlineScript"]
+        kwok_nodes = int(re.search(r"--node-count\s+(\d+)", create_kwok).group(1))
+        pod_slots = int(re.search(r"--node-pods\s+(\d+)", create_kwok).group(1))
+        nodes_per_controller = int(re.search(r"--nodes-per-controller\s+(\d+)", create_kwok).group(1))
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copyfile(SCENARIO / "cl2.yaml", Path(directory) / "cl2.yaml")
+            subprocess.run(["bash"], input=render["bash"], text=True, cwd=directory, check=True)
+            manifests = [
+                list(yaml.safe_load_all((Path(directory) / name).read_text()))
+                for name in ("cl2-rendered.yaml", "cl2-second-rendered.yaml")
+            ]
+        scoped_names = []
+        total_pods = 0
+        driver_counts = []
+        for documents in manifests:
+            self.assertNotIn("__CL2_", yaml.safe_dump(documents))
+            job = next(item for item in documents if item["kind"] == "Job")
+            namespace = job["metadata"]["namespace"]
+            driver_counts.append(job["spec"]["parallelism"])
+            self.assertEqual(job["spec"]["completions"], job["spec"]["parallelism"])
+            self.assertTrue(all(
+                item["metadata"]["namespace"] == namespace
+                for item in documents if "namespace" in item["metadata"]
+            ))
+            roles = {item["metadata"]["name"] for item in documents if item["kind"] == "ClusterRole"}
+            binding = next(item for item in documents if item["kind"] == "ClusterRoleBinding")
+            self.assertIn(binding["roleRef"]["name"], roles)
+            self.assertEqual(binding["subjects"][0]["namespace"], namespace)
+            scoped_names.append({(item["kind"], item["metadata"]["name"]) for item in documents if item["kind"].startswith("ClusterRole")})
+            overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
+            values = yaml.safe_load(overrides["data"]["override.yaml"])
+            args = job["spec"]["template"]["spec"]["containers"][0]["args"]
+            workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
+            self.assertEqual(workload_nodes, 18000)
+            pods_per_namespace = 100 * values["PODS_PER_NODE"]
+            load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
+            total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
+        self.assertEqual(driver_counts, [8, 4])
+        self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
+        self.assertLess(total_pods, kwok_nodes * pod_slots)
+        runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
+        runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
+        self.assertGreaterEqual(runner_nodes, sum(driver_counts))
+        controller_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool kwokpool")["inputs"]["inlineScript"]
+        controller_nodes = int(re.search(r"--node-count\s+(\d+)", controller_pool).group(1))
+        controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
+        self.assertGreaterEqual(controller_nodes * 3, controllers)
+
+
+if __name__ == "__main__":
+    unittest.main()

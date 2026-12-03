@@ -2,10 +2,9 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: cl2-override
-  namespace: clusterloader2
+  namespace: __CL2_NAMESPACE__
 data:
   override.yaml: |
-    NODES: 12000
     PODS_PER_NODE: __CL2_PODS_PER_NODE__
     BIG_GROUP_SIZE: __CL2_BIG_GROUP_SIZE__
     MEDIUM_GROUP_SIZE: __CL2_MEDIUM_GROUP_SIZE__
@@ -27,7 +26,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: cl2
-  namespace: clusterloader2
+  namespace: __CL2_NAMESPACE__
 spec:
   # Driver count and memory are rendered from the tier settings in pipeline.k.
   completions: __CL2_DRIVER_COUNT__
@@ -40,6 +39,7 @@ spec:
       containers:
       - args:
         - '--provider=aks'
+        - '--nodes=__CL2_WORKLOAD_NODES__'
         - '--run-from-cluster=true'
         - '--v=2'
         - '--testoverrides=/override/override.yaml'
@@ -83,12 +83,12 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: cl2
-  namespace: clusterloader2
+  namespace: __CL2_NAMESPACE__
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cl2
+  name: __CL2_RBAC_NAME__
 rules:
 - apiGroups: ["*"]
   resources: ["*"]
@@ -97,21 +97,21 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: cl2
+  name: __CL2_RBAC_NAME__
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cl2
+  name: __CL2_RBAC_NAME__
 subjects:
 - kind: ServiceAccount
   name: cl2
-  namespace: clusterloader2
+  namespace: __CL2_NAMESPACE__
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: cl2-testconfig
-  namespace: clusterloader2
+  namespace: __CL2_NAMESPACE__
 data:
   # The load pods do not consume per-Deployment ConfigMaps or Secrets.
   deployment.yaml: |
@@ -242,6 +242,7 @@ data:
     name: load
     namespace:
       number: {{AddInt $namespaces $schedulerThroughputNamespaces}}
+      deleteStaleNamespaces: false
     tuningSets:
     - name: Sequence
       parallelismLimitedLoad:

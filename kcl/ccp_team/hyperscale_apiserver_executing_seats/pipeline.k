@@ -20,9 +20,10 @@ schema Cl2Config:
     bigGroupSize: int = 1
     mediumGroupSize: int = 1
     smallGroupSize: int = 1
+    workloadNodes: int = 0
 
 # Preserve per-tier concurrency; H2/H4 fit two drivers per runner node.
-# H8 runs eight drivers together on dedicated runner nodes.
+# H8 reserves twelve runner nodes for eight initial and four delayed drivers.
 CL2_CONFIGS: {str: Cl2Config} = {
     "H2": Cl2Config {
         nodeCount = 1
@@ -35,21 +36,14 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "24Gi"
     }
     "H8": Cl2Config {
-        nodeCount = 8
+        nodeCount = 12
         driverCount = 8
         memoryRequest = "32Gi"
         qps = 350
         burst = 100
         podsPerNode = 25
+        workloadNodes = 18000
     }
-}
-
-KWOK_POOL = azure.NodePool {
-    name = "kwokpool"
-    sku = "Standard_D8_v3"
-    count = 60
-    taintPrefix = "kwok"
-    labels = "kwok=true"
 }
 
 makeCreateClusterScript = lambda size: str, cluster: str -> str {
@@ -101,6 +95,13 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
         count = cl2Config.nodeCount
         taintPrefix = "cl2pool"
     }
+    kwokPool = azure.NodePool {
+        name = "kwokpool"
+        sku = "Standard_D8_v3"
+        count = 74 if size == "H8" else 60
+        taintPrefix = "kwok"
+        labels = "kwok=true"
+    }
     createClusterScript = makeCreateClusterScript(size, cluster)
     job.Job {
         job = "benchmarking"
@@ -149,10 +150,10 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                 cluster,
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
-                KWOK_POOL),
+                kwokPool),
             *k8s.CreateKwokNodes(
                 const.DEFAULT_SERVICE_CONNECTION,
-                18000 if size == "H8" else 15000,
+                22000 if size == "H8" else 15000,
                 continueOnError = True,
                 params = {
                     "node-manifest-path": "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kwok-node.yaml"
@@ -167,15 +168,23 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                     if size == "H8":
                         "pod-play-stage-parallelism": "150"
                         # Reserve scheduling headroom for high-density workloads.
-                        "node-pods": "250"
+                        "node-pods": "300"
                 }),
             steps.Bash {
                 displayName = "Render CL2 manifest"
                 workingDirectory = "$(Pipeline.Workspace)/s/${cl2Directory}"
                 bash = """
 set -euo pipefail
-sed \\
-    -e 's/__CL2_DRIVER_COUNT__/${cl2Config.driverCount}/g' \\
+render_manifest() {
+  local driver_count="$1"
+  local namespace="$2"
+  local rbac_name="$3"
+  local output_path="$4"
+  sed \\
+    -e "s/__CL2_DRIVER_COUNT__/$driver_count/g" \\
+    -e "s/__CL2_NAMESPACE__/$namespace/g" \\
+    -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \\
+    -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
     -e 's/__CL2_BURST__/${cl2Config.burst}/g' \\
@@ -183,20 +192,31 @@ sed \\
     -e 's/__CL2_BIG_GROUP_SIZE__/${cl2Config.bigGroupSize}/g' \\
     -e 's/__CL2_MEDIUM_GROUP_SIZE__/${cl2Config.mediumGroupSize}/g' \\
     -e 's/__CL2_SMALL_GROUP_SIZE__/${cl2Config.smallGroupSize}/g' \\
-    cl2.yaml > cl2-rendered.yaml
+    cl2.yaml > "$output_path"
 
-if grep -q '__CL2_[A-Z_]*__' cl2-rendered.yaml; then
-    echo "Unresolved CL2 template placeholders" >&2
+  if grep -q '__CL2_[A-Z_]*__' "$output_path"; then
+    echo "Unresolved CL2 template placeholders in $output_path" >&2
     exit 1
-fi
-"""
+  fi
+}
+
+render_manifest ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml
+""" + ("""
+render_manifest 4 clusterloader2-second cl2-second cl2-second-rendered.yaml
+""" if size == "H8" else "")
             },
             k8s.RunClusterLoader2(
                 const.DEFAULT_SERVICE_CONNECTION,
-                manifest = "${cl2Directory}/cl2-rendered.yaml"),
+                manifest = "${cl2Directory}/cl2-rendered.yaml",
+                delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
+                delaySeconds = 1800 if size == "H8" else 0),
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
+            if size == "H8":
+                k8s.PrintCl2PodLogs(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "clusterloader2-second"),
             azure.DeleteResourceGroupAsync(
                 const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,
