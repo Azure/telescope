@@ -165,6 +165,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                     "node-create-workers": "8"
                     "node-create-qps": "20"
                     if size == "H8":
+                        "pod-play-stage-parallelism": "150"
                         # Reserve scheduling headroom for high-density workloads.
                         "node-pods": "250"
                 }),
