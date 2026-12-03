@@ -100,7 +100,7 @@ missing.
 ## Deterministic resources
 
 The geometry is fixed at 200 volume groups of 100 volumes, so each SAN holds 20,000 volumes. The
-global index alone determines the SAN, volume group and volume names (`plan_volumes` in
+global index alone determines the SAN, volume group and volume names (`plan_resources` in
 [provision.py](./py/provision.py)) and the namespace, PV and PVC names (`format_volume_line`
 there). The Attach Pods job derives the same Kubernetes names from the index in
 [pipeline.k](./pipeline.k), so the geometry must not change while clusters provisioned with it
@@ -141,10 +141,9 @@ logs in to a Microsoft Entra ID cluster as the pipeline's service connection. Th
 
 1. **Provision Elastic SAN volumes** runs [provision.py](./py/provision.py), which
    1. creates the SANs and volume groups that do not exist yet;
-   2. lists the volumes of the volume groups to see what already exists;
-   3. for up to five rounds, deletes Failed volumes, creates the ones not found, and waits for them
-      to be Succeeded or Failed;
-   4. writes one line per volume (names and iSCSI target) to a file for the next step.
+   2. for up to five rounds, lists the volumes that are not Succeeded yet, deletes the Failed
+      ones, creates the ones not found, and waits for them to be Succeeded or Failed;
+   3. writes one line per volume (names and iSCSI target) to a file for the next step.
 2. **Bind PV/PVCs** writes one manifest file per namespace from that file, applies them four at
    a time, and waits up to an hour for every PVC to be Bound.
 
