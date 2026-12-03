@@ -190,6 +190,11 @@ class TestStaggeredCl2(unittest.TestCase):
             scoped_names.append({(item["kind"], item["metadata"]["name"]) for item in documents if item["kind"].startswith("ClusterRole")})
             overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
             values = yaml.safe_load(overrides["data"]["override.yaml"])
+            self.assertEqual(
+                values["CL2_LOAD_TEST_THROUGHPUT"],
+                500 if namespace == "clusterloader2-second" else 750,
+            )
+            self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
             args = job["spec"]["template"]["spec"]["containers"][0]["args"]
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)

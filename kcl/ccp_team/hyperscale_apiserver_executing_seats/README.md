@@ -11,8 +11,12 @@ after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
 Both waves explicitly size their workload for 18,000 nodes, not the provisioned
-22,000. Each driver targets 449,460 initial load Deployments at a paced throughput
-of 750 pods/second. The 6.6 million advertised pod slots also leave room for CL2's
+22,000. Each driver targets 449,460 initial load Deployments. Initial-wave drivers
+target 750 pods/second each; second-wave drivers target 500 pods/second each
+(2,000 pods/second combined). The randomized creation scheduling windows are
+600 and 900 seconds, respectively. These targets do not cap HTTP retry traffic.
+Scaling and deletion timings also derive from each wave's throughput.
+The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads.
 
 Each wave has separate configuration and RBAC bindings. CL2 generates a random

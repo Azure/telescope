@@ -180,10 +180,12 @@ render_manifest() {
   local namespace="$2"
   local rbac_name="$3"
   local output_path="$4"
+  local load_test_throughput="$5"
   sed \\
     -e "s/__CL2_DRIVER_COUNT__/$driver_count/g" \\
     -e "s/__CL2_NAMESPACE__/$namespace/g" \\
     -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \\
+    -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$load_test_throughput/g" \\
     -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
@@ -200,9 +202,9 @@ render_manifest() {
   fi
 }
 
-render_manifest ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml
+render_manifest ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml 750
 """ + ("""
-render_manifest 4 clusterloader2-second cl2-second cl2-second-rendered.yaml
+render_manifest 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 500
 """ if size == "H8" else "")
             },
             k8s.RunClusterLoader2(
