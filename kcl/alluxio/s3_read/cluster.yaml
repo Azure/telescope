@@ -17,6 +17,10 @@ spec:
     alluxio.underfs.abfs.sdk.version: "2"
     # Off by default; on, the client reuses connections instead of opening one per request.
     alluxio.worker.s3.connection.keep.alive.enabled: "true"
+    # Cache every file on all five workers. With one copy, the 16 big objects are hashed onto five workers,
+    # so at least one worker holds four or more and its network bandwidth limits concurrent reads of them.
+    # Costs five times the cache space, and a cold read may fetch a file from Blob once per copy.
+    alluxio.user.file.replication.min: "5"
   coordinator:
     nodeSelector: {agentpool: systempool}
     resources:
