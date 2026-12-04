@@ -1,430 +1,1478 @@
-name: AI Inferencing Cost Efficiency Benchmark
-pool: AKS-Telescope-Airlock
-trigger:
-- v2
-jobs:
-- job: vllm_qwen25_7b
-  displayName: vLLM Qwen2.5 7B cost efficiency benchmark
-  timeoutInMinutes: 240
-  steps:
-  - bash: |
-      set -eo pipefail
+SUBSCRIPTION_ID: f6e2f77f-9959-42ad-87f0-c30a6abc0133
+SERVICE_CONNECTION: Azure-for-Telescope-internal
+LOCATION: australiaeast
+RESOURCE_GROUP_DIRECT: $(RUN_ID)
+CLUSTER_DIRECT: ai-inference-cost
+RESOURCE_GROUP_AIM: aimgr-$(Build.BuildId)
+CLUSTER_AIM: ai-aimanager-bench
+AIMANAGER_NAME: aimgr-bench
+AIMANAGER_NAMESPACE: bench
+AIMANAGER_DEPLOYMENT: qwen35-9b
+AIMANAGER_MODEL_RESOURCE_NAME: Qwen/Qwen3.5-9B-Instruct
+AIMANAGER_MODEL_RESOURCE_ID: /subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/providers/Microsoft.MachineLearningServices/locations/australiaeast/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4
+NAMESPACE: vllm-benchmark
+GPU_POOL: gpupool
+GPU_VM_SIZE: Standard_NC40ads_H100_v5
+GPU_NODE_COUNT: 1
+GPU_NODE_HOURLY_COST_USD: '6.98'
+DIRECT_MODEL: Qwen/Qwen2.5-7B-Instruct
+VLLM_IMAGE: vllm/vllm-openai:latest
+TARGET_DURATION_SECONDS: 60
+CASE_TIMEOUT_SECONDS: 1200
+INPUT_TOKENS: 1024
+OUTPUT_TOKENS: 512
+BENCHMARK_CASE_SPECS: '30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048'
+createDirectAksClusterScript: |
+  az version
+  az upgrade --yes --only-show-errors || echo "Azure CLI upgrade failed or is unavailable on this agent; continuing with installed CLI."
+  az config set extension.dynamic_install_allow_preview=true
+  az extension add --name aks-preview --upgrade --allow-preview true || az extension add --name aks-preview --upgrade || az extension update --name aks-preview || true
+  az version
 
-      job_id="$(System.JobId)"
-      RUN_ID=$(Build.BuildId)-${job_id:0:8}
-      echo "Run ID: $RUN_ID"
+  GPU_NODEPOOL_FLAGS="--gpu-driver Install"
+  if az aks nodepool add --help 2>/dev/null | grep -q -- "--enable-managed-gpu"; then
+    GPU_NODEPOOL_FLAGS="--enable-managed-gpu=true"
+  fi
+  echo "Using GPU node pool flags: $GPU_NODEPOOL_FLAGS"
 
-      echo "##vso[task.setvariable variable=RUN_ID]$RUN_ID"
-    displayName: Set Run ID
-  - bash: |-
-      set -exo pipefail
-      pip3 install --upgrade "pip<24"
-      pip3 install -r $(Pipeline.Workspace)/s/modules/python/requirements.txt
-    displayName: Install Python dependencies
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az account set --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
-        az config set defaults.location="australiaeast"
-        az account show
-    displayName: Login to Azure
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az group create \
-          --name "$(RUN_ID)" \
-          --location "australiaeast" \
-          --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-        --tags scenario=vllm-qwen25-7b-cost-efficiency
-    displayName: Create resource group in australiaeast (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az version
-        az upgrade --yes --only-show-errors || echo "Azure CLI upgrade failed or is unavailable on this agent; continuing with installed CLI."
-        az config set extension.dynamic_install_allow_preview=true
-        az extension add --name aks-preview --upgrade --allow-preview true || az extension add --name aks-preview --upgrade || az extension update --name aks-preview || true
-        az version
+  az aks create \
+    --name "ai-inference-cost" \
+    --resource-group "$(RUN_ID)" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --location "australiaeast" \
+    --tier standard \
+    --nodepool-name systempool \
+    --node-count 3 \
+    --node-vm-size "Standard_D8s_v5" \
+    --network-plugin azure \
+    --network-plugin-mode overlay \
+    --pod-cidr 10.64.0.0/10 \
+    --service-cidr 10.0.0.0/16 \
+    --dns-service-ip 10.0.0.10 \
+    --outbound-type managedNATGateway \
+    --enable-managed-identity \
+    --enable-aad \
+    --enable-azure-rbac \
+    --generate-ssh-keys
 
-        GPU_NODEPOOL_FLAGS="--gpu-driver Install"
-        if az aks nodepool add --help 2>/dev/null | grep -q -- "--enable-managed-gpu"; then
-          GPU_NODEPOOL_FLAGS="--enable-managed-gpu=true"
-        fi
-        echo "Using GPU node pool flags: $GPU_NODEPOOL_FLAGS"
+  az aks nodepool add \
+    --cluster-name "ai-inference-cost" \
+    --resource-group "$(RUN_ID)" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --name "gpupool" \
+    --node-vm-size "Standard_NC40ads_H100_v5" \
+    --node-count 0 \
+    --node-taints sku=gpu:NoSchedule \
+    $GPU_NODEPOOL_FLAGS
 
-        az aks create \
-          --name "ai-inference-cost" \
-          --resource-group "$(RUN_ID)" \
-          --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-          --location "australiaeast" \
-          --tier standard \
-          --nodepool-name systempool \
-          --node-count 3 \
-          --node-vm-size "Standard_D8s_v5" \
-          --network-plugin azure \
-          --network-plugin-mode overlay \
-          --pod-cidr 10.64.0.0/10 \
-          --service-cidr 10.0.0.0/16 \
-          --dns-service-ip 10.0.0.10 \
-          --outbound-type managedNATGateway \
-          --enable-managed-identity \
-          --enable-aad \
-          --enable-azure-rbac \
-          --generate-ssh-keys
+  for i in $(seq 1 60); do
+    GPU_POOL_STATE=$(az aks nodepool show \
+      --cluster-name "ai-inference-cost" \
+      --resource-group "$(RUN_ID)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --name "gpupool" \
+      --query provisioningState -o tsv)
+    CLUSTER_STATE=$(az aks show \
+      --name "ai-inference-cost" \
+      --resource-group "$(RUN_ID)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --query provisioningState -o tsv)
+    echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE"
+    if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+      break
+    fi
+    sleep 30
+  done
 
-        az aks nodepool add \
-          --cluster-name "ai-inference-cost" \
-          --resource-group "$(RUN_ID)" \
-          --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-          --name "gpupool" \
-          --node-vm-size "Standard_NC40ads_H100_v5" \
-          --node-count 0 \
-          --node-taints sku=gpu:NoSchedule \
-          $GPU_NODEPOOL_FLAGS
+  if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
+    echo "AKS cluster or GPU nodepool did not reach Succeeded before scale-out test."
+    az aks nodepool show \
+      --cluster-name "ai-inference-cost" \
+      --resource-group "$(RUN_ID)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --name "gpupool" -o json
+    exit 1
+  fi
+benchmarkDirectAksScript: |
+  if ! command -v kubelogin >/dev/null 2>&1; then
+    KUBELOGIN_BIN="$HOME/.azure-kubelogin/kubelogin"
+    KUBECTL_BIN="$HOME/.azure-kubectl/kubectl"
+    az aks install-cli --install-location "$KUBECTL_BIN" --kubelogin-install-location "$KUBELOGIN_BIN"
+    export PATH="$(dirname "$KUBELOGIN_BIN"):$PATH"
+  fi
+  kubelogin convert-kubeconfig -l azurecli
 
-        for i in $(seq 1 60); do
-          GPU_POOL_STATE=$(az aks nodepool show \
-            --cluster-name "ai-inference-cost" \
-            --resource-group "$(RUN_ID)" \
-            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --name "gpupool" \
-            --query provisioningState -o tsv)
-          CLUSTER_STATE=$(az aks show \
-            --name "ai-inference-cost" \
-            --resource-group "$(RUN_ID)" \
-            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --query provisioningState -o tsv)
-          echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE"
-          if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
-            break
-          fi
-          sleep 30
-        done
+  kubectl create namespace "vllm-benchmark" --dry-run=client -o yaml | kubectl apply -f -
 
-        if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
-          echo "AKS cluster or GPU nodepool did not reach Succeeded before scale-out test."
-          az aks nodepool show \
-            --cluster-name "ai-inference-cost" \
-            --resource-group "$(RUN_ID)" \
-            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --name "gpupool" -o json
-          exit 1
-        fi
-    displayName: Create AKS GPU benchmark cluster
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az aks get-credentials \
-          --name "ai-inference-cost" \
-          --resource-group "$(RUN_ID)" \
-          --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-          --overwrite-existing
-    displayName: Get credentials for ai-inference-cost
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        if ! command -v kubelogin >/dev/null 2>&1; then
-          KUBELOGIN_BIN="$HOME/.azure-kubelogin/kubelogin"
-          KUBECTL_BIN="$HOME/.azure-kubectl/kubectl"
-          az aks install-cli --install-location "$KUBECTL_BIN" --kubelogin-install-location "$KUBELOGIN_BIN"
-          export PATH="$(dirname "$KUBELOGIN_BIN"):$PATH"
-        fi
-        kubelogin convert-kubeconfig -l azurecli
+  GPU_SCALE_START_SECONDS=$(date +%s)
+  SCALE_SUCCEEDED=false
+  for i in $(seq 1 20); do
+    if az aks nodepool scale \
+      --cluster-name "ai-inference-cost" \
+      --resource-group "$(RUN_ID)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --name "gpupool" \
+      --node-count 1; then
+      SCALE_SUCCEEDED=true
+      break
+    fi
+    echo "GPU nodepool scale attempt $i failed, likely due to a transient AKS operation conflict. Retrying in 30s..."
+    sleep 30
+  done
 
-        kubectl create namespace "vllm-benchmark"
+  if [ "$SCALE_SUCCEEDED" != "true" ]; then
+    echo "Failed to scale GPU nodepool after retries."
+    az aks nodepool show \
+      --cluster-name "ai-inference-cost" \
+      --resource-group "$(RUN_ID)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --name "gpupool" -o json
+    exit 1
+  fi
 
-        GPU_SCALE_START_SECONDS=$(date +%s)
-        SCALE_SUCCEEDED=false
-        for i in $(seq 1 20); do
-          if az aks nodepool scale \
-            --cluster-name "ai-inference-cost" \
-            --resource-group "$(RUN_ID)" \
-            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --name "gpupool" \
-            --node-count 1; then
-            SCALE_SUCCEEDED=true
-            break
-          fi
-          echo "GPU nodepool scale attempt $i failed, likely due to a transient AKS operation conflict. Retrying in 30s..."
-          sleep 30
-        done
+  wait_for_gpu_allocatable() {
+    attempts="$1"
+    GPU_ALLOCATABLE=""
+    for i in $(seq 1 "$attempts"); do
+      GPU_ALLOCATABLE=$(kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null || true)
+      echo "GPU allocatable on gpupool: $GPU_ALLOCATABLE"
+      if [ "$GPU_ALLOCATABLE" = "1" ]; then
+        GPU_READY_SECONDS=$(($(date +%s) - GPU_SCALE_START_SECONDS))
+        return 0
+      fi
+      sleep 30
+    done
+    return 1
+  }
 
-        if [ "$SCALE_SUCCEEDED" != "true" ]; then
-          echo "Failed to scale GPU nodepool after retries."
-          az aks nodepool show \
-            --cluster-name "ai-inference-cost" \
-            --resource-group "$(RUN_ID)" \
-            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --name "gpupool" -o json
-          exit 1
-        fi
+  if ! wait_for_gpu_allocatable 20; then
+    echo "GPU is not allocatable yet; installing the NVIDIA device plugin for self-managed GPU setup."
+    kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml
+    kubectl -n kube-system patch daemonset nvidia-device-plugin-daemonset --type='merge' -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.azure.com/agentpool":"gpupool"},"tolerations":[{"key":"sku","operator":"Equal","value":"gpu","effect":"NoSchedule"},{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}]}}}}'
+    kubectl -n kube-system rollout status daemonset/nvidia-device-plugin-daemonset --timeout=15m
+    wait_for_gpu_allocatable 60
+  fi
 
-        wait_for_gpu_allocatable() {
-          attempts="$1"
-          GPU_ALLOCATABLE=""
-          for i in $(seq 1 "$attempts"); do
-            GPU_ALLOCATABLE=$(kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null || true)
-            echo "GPU allocatable on gpupool: $GPU_ALLOCATABLE"
-            if [ "$GPU_ALLOCATABLE" = "1" ]; then
-              GPU_READY_SECONDS=$(($(date +%s) - GPU_SCALE_START_SECONDS))
-              return 0
-            fi
-            sleep 30
-          done
-          return 1
-        }
+  if [ "$GPU_ALLOCATABLE" != "1" ]; then
+    kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o wide
+    kubectl describe nodes -l kubernetes.azure.com/agentpool="gpupool"
+    kubectl -n kube-system get pods -l name=nvidia-device-plugin-ds -o wide
+    kubectl -n kube-system logs daemonset/nvidia-device-plugin-daemonset --all-containers=true --tail=200 || true
+    exit 1
+  fi
 
-        if ! wait_for_gpu_allocatable 20; then
-          echo "GPU is not allocatable yet; installing the NVIDIA device plugin for self-managed GPU setup."
-          kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml
-          kubectl -n kube-system patch daemonset nvidia-device-plugin-daemonset --type='merge' -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.azure.com/agentpool":"gpupool"},"tolerations":[{"key":"sku","operator":"Equal","value":"gpu","effect":"NoSchedule"},{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}]}}}}'
-          kubectl -n kube-system rollout status daemonset/nvidia-device-plugin-daemonset --timeout=15m
-          wait_for_gpu_allocatable 60
-        fi
-
-        if [ "$GPU_ALLOCATABLE" != "1" ]; then
-          kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o wide
-          kubectl describe nodes -l kubernetes.azure.com/agentpool="gpupool"
-          kubectl -n kube-system get pods -l name=nvidia-device-plugin-ds -o wide
-          kubectl -n kube-system logs daemonset/nvidia-device-plugin-daemonset --all-containers=true --tail=200 || true
-          exit 1
-        fi
-
-        VLLM_DEPLOY_START_SECONDS=$(date +%s)
-        cat <<EOF | kubectl apply -f -
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: vllm
-          namespace: vllm-benchmark
-        spec:
-          replicas: 1
-          progressDeadlineSeconds: 1800
-          selector:
-            matchLabels:
-              app: vllm
-          template:
-            metadata:
-              labels:
-                app: vllm
-            spec:
-              enableServiceLinks: false
-              nodeSelector:
-                kubernetes.azure.com/agentpool: gpupool
-              tolerations:
-              - key: sku
-                operator: Equal
-                value: gpu
-                effect: NoSchedule
-              containers:
-              - name: vllm
-                image: vllm/vllm-openai:latest
-                args:
-                - --model
-                - Qwen/Qwen2.5-7B-Instruct
-                - --host
-                - 0.0.0.0
-                - --port
-                - "8000"
-                ports:
-                - containerPort: 8000
-                resources:
-                  limits:
-                    nvidia.com/gpu: 1
-                readinessProbe:
-                  httpGet:
-                    path: /health
-                    port: 8000
-                  initialDelaySeconds: 60
-                  periodSeconds: 15
-        ---
-        apiVersion: v1
-        kind: Service
-        metadata:
-          name: vllm
-          namespace: vllm-benchmark
-        spec:
-          selector:
-            app: vllm
+  VLLM_DEPLOY_START_SECONDS=$(date +%s)
+  cat <<EOF | kubectl apply -f -
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: vllm
+    namespace: vllm-benchmark
+  spec:
+    replicas: 1
+    progressDeadlineSeconds: 1800
+    selector:
+      matchLabels:
+        app: vllm
+    template:
+      metadata:
+        labels:
+          app: vllm
+      spec:
+        enableServiceLinks: false
+        nodeSelector:
+          kubernetes.azure.com/agentpool: gpupool
+        tolerations:
+        - key: sku
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+        containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest
+          args:
+          - --model
+          - Qwen/Qwen2.5-7B-Instruct
+          - --host
+          - 0.0.0.0
+          - --port
+          - "8000"
           ports:
-          - port: 8000
-            targetPort: 8000
-        EOF
+          - containerPort: 8000
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60
+            periodSeconds: 15
+  ---
+  apiVersion: v1
+  kind: Service
+  metadata:
+    name: vllm
+    namespace: vllm-benchmark
+  spec:
+    selector:
+      app: vllm
+    ports:
+    - port: 8000
+      targetPort: 8000
+  EOF
 
-        if ! kubectl rollout status deployment/vllm --namespace="vllm-benchmark" --timeout=35m; then
-          kubectl get pods --namespace="vllm-benchmark" -o wide
-          kubectl get events --namespace="vllm-benchmark" --sort-by=.lastTimestamp
-          kubectl describe deployment/vllm --namespace="vllm-benchmark"
-          kubectl describe pods --namespace="vllm-benchmark"
-          kubectl logs --namespace="vllm-benchmark" deployment/vllm --all-containers=true --tail=200 || true
-          exit 1
-        fi
-        VLLM_READY_EPOCH=$(date +%s)
-        VLLM_READY_SECONDS=$((VLLM_READY_EPOCH - VLLM_DEPLOY_START_SECONDS))
+  if ! kubectl rollout status deployment/vllm --namespace="vllm-benchmark" --timeout=35m; then
+    kubectl get pods --namespace="vllm-benchmark" -o wide
+    kubectl get events --namespace="vllm-benchmark" --sort-by=.lastTimestamp
+    kubectl describe deployment/vllm --namespace="vllm-benchmark"
+    kubectl describe pods --namespace="vllm-benchmark"
+    kubectl logs --namespace="vllm-benchmark" deployment/vllm --all-containers=true --tail=200 || true
+    exit 1
+  fi
+  VLLM_READY_EPOCH=$(date +%s)
+  VLLM_READY_SECONDS=$((VLLM_READY_EPOCH - VLLM_DEPLOY_START_SECONDS))
 
-        VLLM_POD=$(kubectl get pod --namespace="vllm-benchmark" -l app=vllm -o jsonpath='{.items[0].metadata.name}')
-        kubectl logs --namespace="vllm-benchmark" "$VLLM_POD" > /tmp/vllm-server.log || true
-        kubectl get pod --namespace="vllm-benchmark" "$VLLM_POD" -o json > /tmp/vllm-pod.json
-        kubectl get events --namespace="vllm-benchmark" --field-selector involvedObject.name="$VLLM_POD" -o json > /tmp/vllm-pod-events.json || echo '{"items":[]}' > /tmp/vllm-pod-events.json
-        python3 kcl/gpu_cost_benchmark/scripts/startup_metrics.py \
-          --pod-events /tmp/vllm-pod-events.json \
-          --pod-json /tmp/vllm-pod.json \
-          --server-log /tmp/vllm-server.log \
-          --ready-epoch "$VLLM_READY_EPOCH" \
-          --output /tmp/startup-metrics.json
+  VLLM_POD=$(kubectl get pod --namespace="vllm-benchmark" -l app=vllm -o jsonpath='{.items[0].metadata.name}')
+  kubectl logs --namespace="vllm-benchmark" "$VLLM_POD" > /tmp/vllm-server.log || true
+  kubectl get pod --namespace="vllm-benchmark" "$VLLM_POD" -o json > /tmp/vllm-pod.json
+  kubectl get events --namespace="vllm-benchmark" --field-selector involvedObject.name="$VLLM_POD" -o json > /tmp/vllm-pod-events.json || echo '{"items":[]}' > /tmp/vllm-pod-events.json
+  python3 kcl/gpu_cost_benchmark/scripts/startup_metrics.py \
+    --pod-events /tmp/vllm-pod-events.json \
+    --pod-json /tmp/vllm-pod.json \
+    --server-log /tmp/vllm-server.log \
+    --ready-epoch "$VLLM_READY_EPOCH" \
+    --output /tmp/startup-metrics.json
 
-        MODEL_LOAD_SECONDS=$(python3 kcl/gpu_cost_benchmark/scripts/model_load_seconds.py --startup-metrics /tmp/startup-metrics.json)
-        echo "GPU ready seconds: $GPU_READY_SECONDS"
-        echo "vLLM ready seconds: $VLLM_READY_SECONDS"
-        echo "Model load seconds: $MODEL_LOAD_SECONDS"
+  MODEL_LOAD_SECONDS=$(python3 kcl/gpu_cost_benchmark/scripts/model_load_seconds.py --startup-metrics /tmp/startup-metrics.json)
 
-        START_SECONDS=$(date +%s)
+  START_SECONDS=$(date +%s)
 
-        cat <<'EOF' | kubectl apply -f -
-        apiVersion: batch/v1
-        kind: Job
-        metadata:
-          name: vllm-bench
-          namespace: vllm-benchmark
-        spec:
-          backoffLimit: 0
-          template:
+  cat <<'EOF' | kubectl apply -f -
+  apiVersion: batch/v1
+  kind: Job
+  metadata:
+    name: vllm-bench
+    namespace: vllm-benchmark
+  spec:
+    backoffLimit: 0
+    template:
+      spec:
+        enableServiceLinks: false
+        restartPolicy: Never
+        containers:
+        - name: bench
+          image: vllm/vllm-openai:latest
+          command:
+          - bash
+          - -lc
+          - |
+            set -euo pipefail
+            echo "[]" > /tmp/vllm-bench-results.json
+            for CASE_SPEC in 30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048; do
+              IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+              CASE_NAME="in${CASE_INPUT_TOKENS}-out${CASE_OUTPUT_TOKENS}-rps${CASE_RPS}"
+              CASE_RESULT="/tmp/vllm-bench-result-${CASE_NAME}.json"
+              CASE_NUM_PROMPTS=$((CASE_RPS * 60))
+              CASE_START_SECONDS=$(date +%s)
+              echo "Running benchmark case ${CASE_NAME}"
+              set +e
+              timeout 1200s vllm bench serve \
+                --backend openai-chat \
+                --base-url http://vllm:8000 \
+                --endpoint /v1/chat/completions \
+                --model Qwen/Qwen2.5-7B-Instruct \
+                --dataset-name random \
+                --random-input-len "$CASE_INPUT_TOKENS" \
+                --random-output-len "$CASE_OUTPUT_TOKENS" \
+                --request-rate "$CASE_RPS" \
+                --num-prompts "$CASE_NUM_PROMPTS" \
+                --save-result \
+                --result-filename "$CASE_RESULT"
+              CASE_EXIT_CODE=$?
+              set -e
+              echo "__VLLM_CASE_JSON_BEGIN__ ${CASE_NAME} ${CASE_RPS} ${CASE_INPUT_TOKENS} ${CASE_OUTPUT_TOKENS} ${CASE_NUM_PROMPTS}"
+              if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+                cat "$CASE_RESULT"
+              else
+                CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+                printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\n' \
+                  "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+              fi
+              printf '\n__VLLM_CASE_JSON_END__\n'
+              if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+                echo "Stopping RPS sweep after ${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
+                break
+              fi
+            done
+  EOF
+
+  kubectl wait --for=condition=complete job/vllm-bench --namespace="vllm-benchmark" --timeout=120m
+
+  END_SECONDS=$(date +%s)
+  DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
+
+  BENCH_POD=$(kubectl get pod --namespace="vllm-benchmark" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
+  kubectl logs --namespace="vllm-benchmark" "$BENCH_POD" > /tmp/vllm-bench.log
+  python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \
+    --log-file /tmp/vllm-bench.log \
+    --default-input-tokens 1024 \
+    --default-output-tokens 512 \
+    --output /tmp/vllm-bench-results.json
+
+  TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+  python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \
+    --startup-metrics /tmp/startup-metrics.json \
+    --benchmark-results /tmp/vllm-bench-results.json \
+    --duration-seconds "$DURATION_SECONDS" \
+    --gpu-ready-seconds "$GPU_READY_SECONDS" \
+    --vllm-ready-seconds "$VLLM_READY_SECONDS" \
+    --model-load-seconds "$MODEL_LOAD_SECONDS" \
+    --gpu-node-count 1 \
+    --hourly-cost "6.98" \
+    --location "australiaeast" \
+    --cluster "ai-inference-cost" \
+    --model "Qwen/Qwen2.5-7B-Instruct" \
+    --gpu-vm-size "Standard_NC40ads_H100_v5" \
+    --target-duration-seconds 60 \
+    --timestamp "$TIMESTAMP" \
+    --run-id "$(RUN_ID)" \
+    --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
+    --pipeline-name "$(Build.DefinitionName)" \
+    --scenario "vllm-qwen25-7b-cost-efficiency-rps-sweep" \
+    --runtime "vllm" \
+    --serving-mode "direct_aks" \
+    --output /tmp/run-result.json
+
+  cat /tmp/run-result.json
+createAimanagerClusterScript: |
+  az version
+  az config set extension.dynamic_install_allow_preview=true
+  az extension add --name aks-preview --upgrade --allow-preview true || az extension add --name aks-preview --upgrade || az extension update --name aks-preview || true
+  az extension add --name aimanager --upgrade --allow-preview true || az extension update --name aimanager || true
+
+  az aks create \
+    --name "ai-aimanager-bench" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --location "australiaeast" \
+    --tier standard \
+    --nodepool-name systempool \
+    --node-count 2 \
+    --node-vm-size "Standard_D8s_v5" \
+    --network-plugin azure \
+    --network-dataplane cilium \
+    --outbound-type managedNATGateway \
+    --enable-managed-identity \
+    --enable-aad \
+    --enable-azure-rbac \
+    --generate-ssh-keys
+
+  az aks nodepool add \
+    --cluster-name "ai-aimanager-bench" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --name "gpupool" \
+    --node-vm-size "Standard_NC40ads_H100_v5" \
+    --node-count 1 \
+    --node-taints sku=gpu:NoSchedule \
+    --gpu-driver-mode DevicePlugin \
+    --enable-managed-gpu true
+
+  for i in $(seq 1 80); do
+    CLUSTER_STATE=$(az aks show \
+      --name "ai-aimanager-bench" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --query provisioningState -o tsv)
+    GPU_POOL_STATE=$(az aks nodepool show \
+      --cluster-name "ai-aimanager-bench" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --name "gpupool" \
+      --query provisioningState -o tsv)
+    if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+      break
+    fi
+    echo "Waiting for AKS + managed GPU pool. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE"
+    sleep 30
+  done
+
+  if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
+    echo "AKS cluster or managed GPU nodepool failed to reach Succeeded."
+    az aks show --name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+    az aks nodepool show --cluster-name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --name "gpupool" -o json
+    exit 1
+  fi
+
+  CLUSTER_ID="/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/resourceGroups/aimgr-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/ai-aimanager-bench"
+  az aimanager create \
+    --name "aimgr-bench" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --location "australiaeast" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --identity-type SystemAssigned \
+    --cluster-resource-id "$CLUSTER_ID" \
+    --sku Basic
+
+  for i in $(seq 1 60); do
+    AIM_STATE=$(az aimanager show \
+      --name "aimgr-bench" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --query provisioningState -o tsv)
+    echo "AI Manager provisioningState: $AIM_STATE"
+    if [ "$AIM_STATE" = "Succeeded" ]; then
+      break
+    fi
+    if [ "$AIM_STATE" = "Failed" ]; then
+      az aimanager show --name "aimgr-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+      exit 1
+    fi
+    sleep 30
+  done
+
+  if [ "$AIM_STATE" != "Succeeded" ]; then
+    echo "AI Manager did not reach Succeeded."
+    az aimanager show --name "aimgr-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+    exit 1
+  fi
+
+  az aimanager namespace create \
+    --name "bench" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --aimanager-name "aimgr-bench" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
+benchmarkAimanagerScript: |
+  if ! command -v kubelogin >/dev/null 2>&1; then
+    KUBELOGIN_BIN="$HOME/.azure-kubelogin/kubelogin"
+    KUBECTL_BIN="$HOME/.azure-kubectl/kubectl"
+    az aks install-cli --install-location "$KUBECTL_BIN" --kubelogin-install-location "$KUBELOGIN_BIN"
+    export PATH="$(dirname "$KUBELOGIN_BIN"):$PATH"
+  fi
+  kubelogin convert-kubeconfig -l azurecli
+
+  kubectl create namespace "vllm-benchmark" --dry-run=client -o yaml | kubectl apply -f -
+
+  DEPLOY_START_SECONDS=$(date +%s)
+  az aimanager namespace modeldeployment create \
+    --name "qwen35-9b" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --aimanager-name "aimgr-bench" \
+    --namespace-name "bench" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --target-port 8000 \
+    --model-resource-name "Qwen/Qwen3.5-9B-Instruct" \
+    --model-resource-id "/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/providers/Microsoft.MachineLearningServices/locations/australiaeast/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4" \
+    --engine-name vllm \
+    --engine-version 0.10.2
+
+  DEPLOY_READY=false
+  for i in $(seq 1 100); do
+    DEPLOY_STATE=$(az aimanager namespace modeldeployment show \
+      --name "qwen35-9b" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --aimanager-name "aimgr-bench" \
+      --namespace-name "bench" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --query provisioningState -o tsv)
+    READY_REPLICAS=$(az aimanager namespace modeldeployment show \
+      --name "qwen35-9b" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --aimanager-name "aimgr-bench" \
+      --namespace-name "bench" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+      --query properties.currentState.readyReplicas -o tsv)
+
+    echo "AI Manager deployment state=$DEPLOY_STATE readyReplicas=$READY_REPLICAS"
+    if [ -z "$READY_REPLICAS" ]; then
+      READY_REPLICAS=0
+    fi
+    if [ "$DEPLOY_STATE" = "Succeeded" ] && [ "$READY_REPLICAS" -ge 1 ]; then
+      DEPLOY_READY=true
+      break
+    fi
+    if [ "$DEPLOY_STATE" = "Failed" ]; then
+      az aimanager namespace modeldeployment show \
+        --name "qwen35-9b" \
+        --resource-group "aimgr-$(Build.BuildId)" \
+        --aimanager-name "aimgr-bench" \
+        --namespace-name "bench" \
+        --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+      kubectl get inferenceset -A || true
+      exit 1
+    fi
+    sleep 30
+  done
+
+  if [ "$DEPLOY_READY" != "true" ]; then
+    echo "AI Manager model deployment did not become ready in time."
+    az aimanager namespace modeldeployment show \
+      --name "qwen35-9b" \
+      --resource-group "aimgr-$(Build.BuildId)" \
+      --aimanager-name "aimgr-bench" \
+      --namespace-name "bench" \
+      --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+    kubectl get inferenceset -A || true
+    exit 1
+  fi
+
+  AIMANAGER_READY_SECONDS=$(($(date +%s) - DEPLOY_START_SECONDS))
+  GPU_READY_SECONDS=0
+  VLLM_READY_SECONDS=$AIMANAGER_READY_SECONDS
+  MODEL_LOAD_SECONDS=""
+
+  AIMANAGER_ENDPOINT=$(az aimanager namespace modeldeployment show \
+    --name "qwen35-9b" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --aimanager-name "aimgr-bench" \
+    --namespace-name "bench" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --query properties.endpoint -o tsv)
+
+  AIMANAGER_API_KEY=$(az aimanager namespace modeldeployment list-accesskeys \
+    --name "qwen35-9b" \
+    --resource-group "aimgr-$(Build.BuildId)" \
+    --aimanager-name "aimgr-bench" \
+    --namespace-name "bench" \
+    --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+    --query primaryKey -o tsv)
+
+  if [ -z "$AIMANAGER_ENDPOINT" ] || [ -z "$AIMANAGER_API_KEY" ]; then
+    echo "AI Manager endpoint or key is empty."
+    exit 1
+  fi
+
+  cat > /tmp/startup-metrics.json <<EOF
+  {}
+  EOF
+
+  START_SECONDS=$(date +%s)
+
+  cat <<'EOF' | kubectl apply -f -
+  apiVersion: batch/v1
+  kind: Job
+  metadata:
+    name: vllm-bench
+    namespace: vllm-benchmark
+  spec:
+    backoffLimit: 0
+    template:
+      spec:
+        enableServiceLinks: false
+        restartPolicy: Never
+        containers:
+        - name: bench
+          image: vllm/vllm-openai:latest
+          env:
+          - name: OPENAI_API_KEY
+            value: "$AIMANAGER_API_KEY"
+          command:
+          - bash
+          - -lc
+          - |
+            set -euo pipefail
+            echo "[]" > /tmp/vllm-bench-results.json
+            for CASE_SPEC in 30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048; do
+              IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+              CASE_NAME="in${CASE_INPUT_TOKENS}-out${CASE_OUTPUT_TOKENS}-rps${CASE_RPS}"
+              CASE_RESULT="/tmp/vllm-bench-result-${CASE_NAME}.json"
+              CASE_NUM_PROMPTS=$((CASE_RPS * 60))
+              CASE_START_SECONDS=$(date +%s)
+              echo "Running benchmark case ${CASE_NAME}"
+              set +e
+              timeout 1200s vllm bench serve \
+                --backend openai-chat \
+                --base-url "$AIMANAGER_ENDPOINT" \
+                --endpoint /chat/completions \
+                --model qwen35-9b \
+                --dataset-name random \
+                --random-input-len "$CASE_INPUT_TOKENS" \
+                --random-output-len "$CASE_OUTPUT_TOKENS" \
+                --request-rate "$CASE_RPS" \
+                --num-prompts "$CASE_NUM_PROMPTS" \
+                --save-result \
+                --result-filename "$CASE_RESULT"
+              CASE_EXIT_CODE=$?
+              set -e
+              echo "__VLLM_CASE_JSON_BEGIN__ ${CASE_NAME} ${CASE_RPS} ${CASE_INPUT_TOKENS} ${CASE_OUTPUT_TOKENS} ${CASE_NUM_PROMPTS}"
+              if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+                cat "$CASE_RESULT"
+              else
+                CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+                printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\n' \
+                  "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+              fi
+              printf '\n__VLLM_CASE_JSON_END__\n'
+              if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+                echo "Stopping RPS sweep after ${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
+                break
+              fi
+            done
+  EOF
+
+  kubectl wait --for=condition=complete job/vllm-bench --namespace="vllm-benchmark" --timeout=120m
+
+  END_SECONDS=$(date +%s)
+  DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
+
+  BENCH_POD=$(kubectl get pod --namespace="vllm-benchmark" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
+  kubectl logs --namespace="vllm-benchmark" "$BENCH_POD" > /tmp/vllm-bench.log
+  python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \
+    --log-file /tmp/vllm-bench.log \
+    --default-input-tokens 1024 \
+    --default-output-tokens 512 \
+    --output /tmp/vllm-bench-results.json
+
+  TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+  python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \
+    --startup-metrics /tmp/startup-metrics.json \
+    --benchmark-results /tmp/vllm-bench-results.json \
+    --duration-seconds "$DURATION_SECONDS" \
+    --gpu-ready-seconds "$GPU_READY_SECONDS" \
+    --vllm-ready-seconds "$VLLM_READY_SECONDS" \
+    --model-load-seconds "$MODEL_LOAD_SECONDS" \
+    --gpu-node-count 1 \
+    --hourly-cost "6.98" \
+    --location "australiaeast" \
+    --cluster "aimgr-bench" \
+    --model "Qwen/Qwen3.5-9B-Instruct" \
+    --gpu-vm-size "Standard_NC40ads_H100_v5" \
+    --target-duration-seconds 60 \
+    --timestamp "$TIMESTAMP" \
+    --run-id "$(RUN_ID)" \
+    --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
+    --pipeline-name "$(Build.DefinitionName)" \
+    --scenario "aimanager-qwen35-9b-cost-efficiency-rps-sweep" \
+    --runtime "vllm" \
+    --serving-mode "aimanager" \
+    --output /tmp/run-result.json
+
+  cat /tmp/run-result.json
+output:
+  name: AI Inferencing Cost Efficiency Benchmark
+  pool: AKS-Telescope-Airlock
+  trigger:
+  - v2
+  stages:
+  - stage: benchmark_direct_aks
+    displayName: Direct AKS benchmark
+    jobs:
+    - job: direct_aks_qwen25_7b
+      displayName: 'Direct AKS: vLLM Qwen2.5 7B benchmark'
+      timeoutInMinutes: 240
+      steps:
+      - bash: |
+          set -eo pipefail
+
+          job_id="$(System.JobId)"
+          RUN_ID=$(Build.BuildId)-${job_id:0:8}
+          echo "Run ID: $RUN_ID"
+
+          echo "##vso[task.setvariable variable=RUN_ID]$RUN_ID"
+        displayName: Set Run ID
+      - bash: |-
+          set -exo pipefail
+          pip3 install --upgrade "pip<24"
+          pip3 install -r $(Pipeline.Workspace)/s/modules/python/requirements.txt
+        displayName: Install Python dependencies
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az account set --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
+            az config set defaults.location="australiaeast"
+            az account show
+        displayName: Login to Azure
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az group create \
+              --name "$(RUN_ID)" \
+              --location "australiaeast" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --tags scenario=direct-aks-vllm-qwen25-7b
+        displayName: Create resource group in australiaeast (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az version
+            az upgrade --yes --only-show-errors || echo "Azure CLI upgrade failed or is unavailable on this agent; continuing with installed CLI."
+            az config set extension.dynamic_install_allow_preview=true
+            az extension add --name aks-preview --upgrade --allow-preview true || az extension add --name aks-preview --upgrade || az extension update --name aks-preview || true
+            az version
+
+            GPU_NODEPOOL_FLAGS="--gpu-driver Install"
+            if az aks nodepool add --help 2>/dev/null | grep -q -- "--enable-managed-gpu"; then
+              GPU_NODEPOOL_FLAGS="--enable-managed-gpu=true"
+            fi
+            echo "Using GPU node pool flags: $GPU_NODEPOOL_FLAGS"
+
+            az aks create \
+              --name "ai-inference-cost" \
+              --resource-group "$(RUN_ID)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --location "australiaeast" \
+              --tier standard \
+              --nodepool-name systempool \
+              --node-count 3 \
+              --node-vm-size "Standard_D8s_v5" \
+              --network-plugin azure \
+              --network-plugin-mode overlay \
+              --pod-cidr 10.64.0.0/10 \
+              --service-cidr 10.0.0.0/16 \
+              --dns-service-ip 10.0.0.10 \
+              --outbound-type managedNATGateway \
+              --enable-managed-identity \
+              --enable-aad \
+              --enable-azure-rbac \
+              --generate-ssh-keys
+
+            az aks nodepool add \
+              --cluster-name "ai-inference-cost" \
+              --resource-group "$(RUN_ID)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --name "gpupool" \
+              --node-vm-size "Standard_NC40ads_H100_v5" \
+              --node-count 0 \
+              --node-taints sku=gpu:NoSchedule \
+              $GPU_NODEPOOL_FLAGS
+
+            for i in $(seq 1 60); do
+              GPU_POOL_STATE=$(az aks nodepool show \
+                --cluster-name "ai-inference-cost" \
+                --resource-group "$(RUN_ID)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --name "gpupool" \
+                --query provisioningState -o tsv)
+              CLUSTER_STATE=$(az aks show \
+                --name "ai-inference-cost" \
+                --resource-group "$(RUN_ID)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --query provisioningState -o tsv)
+              echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE"
+              if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+                break
+              fi
+              sleep 30
+            done
+
+            if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
+              echo "AKS cluster or GPU nodepool did not reach Succeeded before scale-out test."
+              az aks nodepool show \
+                --cluster-name "ai-inference-cost" \
+                --resource-group "$(RUN_ID)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --name "gpupool" -o json
+              exit 1
+            fi
+        displayName: Create direct AKS GPU benchmark cluster
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az aks get-credentials \
+              --name "ai-inference-cost" \
+              --resource-group "$(RUN_ID)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --overwrite-existing
+        displayName: Get credentials for ai-inference-cost
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            if ! command -v kubelogin >/dev/null 2>&1; then
+              KUBELOGIN_BIN="$HOME/.azure-kubelogin/kubelogin"
+              KUBECTL_BIN="$HOME/.azure-kubectl/kubectl"
+              az aks install-cli --install-location "$KUBECTL_BIN" --kubelogin-install-location "$KUBELOGIN_BIN"
+              export PATH="$(dirname "$KUBELOGIN_BIN"):$PATH"
+            fi
+            kubelogin convert-kubeconfig -l azurecli
+
+            kubectl create namespace "vllm-benchmark" --dry-run=client -o yaml | kubectl apply -f -
+
+            GPU_SCALE_START_SECONDS=$(date +%s)
+            SCALE_SUCCEEDED=false
+            for i in $(seq 1 20); do
+              if az aks nodepool scale \
+                --cluster-name "ai-inference-cost" \
+                --resource-group "$(RUN_ID)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --name "gpupool" \
+                --node-count 1; then
+                SCALE_SUCCEEDED=true
+                break
+              fi
+              echo "GPU nodepool scale attempt $i failed, likely due to a transient AKS operation conflict. Retrying in 30s..."
+              sleep 30
+            done
+
+            if [ "$SCALE_SUCCEEDED" != "true" ]; then
+              echo "Failed to scale GPU nodepool after retries."
+              az aks nodepool show \
+                --cluster-name "ai-inference-cost" \
+                --resource-group "$(RUN_ID)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --name "gpupool" -o json
+              exit 1
+            fi
+
+            wait_for_gpu_allocatable() {
+              attempts="$1"
+              GPU_ALLOCATABLE=""
+              for i in $(seq 1 "$attempts"); do
+                GPU_ALLOCATABLE=$(kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null || true)
+                echo "GPU allocatable on gpupool: $GPU_ALLOCATABLE"
+                if [ "$GPU_ALLOCATABLE" = "1" ]; then
+                  GPU_READY_SECONDS=$(($(date +%s) - GPU_SCALE_START_SECONDS))
+                  return 0
+                fi
+                sleep 30
+              done
+              return 1
+            }
+
+            if ! wait_for_gpu_allocatable 20; then
+              echo "GPU is not allocatable yet; installing the NVIDIA device plugin for self-managed GPU setup."
+              kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml
+              kubectl -n kube-system patch daemonset nvidia-device-plugin-daemonset --type='merge' -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.azure.com/agentpool":"gpupool"},"tolerations":[{"key":"sku","operator":"Equal","value":"gpu","effect":"NoSchedule"},{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}]}}}}'
+              kubectl -n kube-system rollout status daemonset/nvidia-device-plugin-daemonset --timeout=15m
+              wait_for_gpu_allocatable 60
+            fi
+
+            if [ "$GPU_ALLOCATABLE" != "1" ]; then
+              kubectl get nodes -l kubernetes.azure.com/agentpool="gpupool" -o wide
+              kubectl describe nodes -l kubernetes.azure.com/agentpool="gpupool"
+              kubectl -n kube-system get pods -l name=nvidia-device-plugin-ds -o wide
+              kubectl -n kube-system logs daemonset/nvidia-device-plugin-daemonset --all-containers=true --tail=200 || true
+              exit 1
+            fi
+
+            VLLM_DEPLOY_START_SECONDS=$(date +%s)
+            cat <<EOF | kubectl apply -f -
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: vllm
+              namespace: vllm-benchmark
             spec:
-              enableServiceLinks: false
-              restartPolicy: Never
-              containers:
-              - name: bench
-                image: vllm/vllm-openai:latest
-                command:
-                - bash
-                - -lc
-                - |
-                  set -euo pipefail
-                  echo "[]" > /tmp/vllm-bench-results.json
-                  for CASE_SPEC in 30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048; do
-                    IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
-                    CASE_NAME="in${CASE_INPUT_TOKENS}-out${CASE_OUTPUT_TOKENS}-rps${CASE_RPS}"
-                    CASE_RESULT="/tmp/vllm-bench-result-${CASE_NAME}.json"
-                    CASE_NUM_PROMPTS=$((CASE_RPS * 60))
-                    CASE_START_SECONDS=$(date +%s)
-                    echo "Running benchmark case ${CASE_NAME}"
-                    set +e
-                    timeout 1200s vllm bench serve \
-                      --backend openai-chat \
-                      --base-url http://vllm:8000 \
-                      --endpoint /v1/chat/completions \
-                      --model Qwen/Qwen2.5-7B-Instruct \
-                      --dataset-name random \
-                      --random-input-len "$CASE_INPUT_TOKENS" \
-                      --random-output-len "$CASE_OUTPUT_TOKENS" \
-                      --request-rate "$CASE_RPS" \
-                      --num-prompts "$CASE_NUM_PROMPTS" \
-                      --save-result \
-                      --result-filename "$CASE_RESULT"
-                    CASE_EXIT_CODE=$?
-                    set -e
-                    echo "__VLLM_CASE_JSON_BEGIN__ ${CASE_NAME} ${CASE_RPS} ${CASE_INPUT_TOKENS} ${CASE_OUTPUT_TOKENS} ${CASE_NUM_PROMPTS}"
-                    if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
-                      cat "$CASE_RESULT"
-                    else
-                      CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
-                      printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\n' \
-                        "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
-                    fi
-                    printf '\n__VLLM_CASE_JSON_END__\n'
-                    if [ "$CASE_EXIT_CODE" -ne 0 ]; then
-                      echo "Stopping RPS sweep after ${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
-                      break
-                    fi
-                  done
-        EOF
+              replicas: 1
+              progressDeadlineSeconds: 1800
+              selector:
+                matchLabels:
+                  app: vllm
+              template:
+                metadata:
+                  labels:
+                    app: vllm
+                spec:
+                  enableServiceLinks: false
+                  nodeSelector:
+                    kubernetes.azure.com/agentpool: gpupool
+                  tolerations:
+                  - key: sku
+                    operator: Equal
+                    value: gpu
+                    effect: NoSchedule
+                  containers:
+                  - name: vllm
+                    image: vllm/vllm-openai:latest
+                    args:
+                    - --model
+                    - Qwen/Qwen2.5-7B-Instruct
+                    - --host
+                    - 0.0.0.0
+                    - --port
+                    - "8000"
+                    ports:
+                    - containerPort: 8000
+                    resources:
+                      limits:
+                        nvidia.com/gpu: 1
+                    readinessProbe:
+                      httpGet:
+                        path: /health
+                        port: 8000
+                      initialDelaySeconds: 60
+                      periodSeconds: 15
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: vllm
+              namespace: vllm-benchmark
+            spec:
+              selector:
+                app: vllm
+              ports:
+              - port: 8000
+                targetPort: 8000
+            EOF
 
-        kubectl wait --for=condition=complete job/vllm-bench --namespace="vllm-benchmark" --timeout=120m
+            if ! kubectl rollout status deployment/vllm --namespace="vllm-benchmark" --timeout=35m; then
+              kubectl get pods --namespace="vllm-benchmark" -o wide
+              kubectl get events --namespace="vllm-benchmark" --sort-by=.lastTimestamp
+              kubectl describe deployment/vllm --namespace="vllm-benchmark"
+              kubectl describe pods --namespace="vllm-benchmark"
+              kubectl logs --namespace="vllm-benchmark" deployment/vllm --all-containers=true --tail=200 || true
+              exit 1
+            fi
+            VLLM_READY_EPOCH=$(date +%s)
+            VLLM_READY_SECONDS=$((VLLM_READY_EPOCH - VLLM_DEPLOY_START_SECONDS))
 
-        END_SECONDS=$(date +%s)
-        DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
+            VLLM_POD=$(kubectl get pod --namespace="vllm-benchmark" -l app=vllm -o jsonpath='{.items[0].metadata.name}')
+            kubectl logs --namespace="vllm-benchmark" "$VLLM_POD" > /tmp/vllm-server.log || true
+            kubectl get pod --namespace="vllm-benchmark" "$VLLM_POD" -o json > /tmp/vllm-pod.json
+            kubectl get events --namespace="vllm-benchmark" --field-selector involvedObject.name="$VLLM_POD" -o json > /tmp/vllm-pod-events.json || echo '{"items":[]}' > /tmp/vllm-pod-events.json
+            python3 kcl/gpu_cost_benchmark/scripts/startup_metrics.py \
+              --pod-events /tmp/vllm-pod-events.json \
+              --pod-json /tmp/vllm-pod.json \
+              --server-log /tmp/vllm-server.log \
+              --ready-epoch "$VLLM_READY_EPOCH" \
+              --output /tmp/startup-metrics.json
 
-        BENCH_POD=$(kubectl get pod --namespace="vllm-benchmark" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
-        kubectl logs --namespace="vllm-benchmark" "$BENCH_POD" > /tmp/vllm-bench.log
-        python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \
-          --log-file /tmp/vllm-bench.log \
-          --default-input-tokens 1024 \
-          --default-output-tokens 512 \
-          --output /tmp/vllm-bench-results.json
-        cat /tmp/vllm-bench-results.json
+            MODEL_LOAD_SECONDS=$(python3 kcl/gpu_cost_benchmark/scripts/model_load_seconds.py --startup-metrics /tmp/startup-metrics.json)
 
-        if [ ! -s /tmp/vllm-bench-results.json ]; then
-          echo "Benchmark results JSON was not found in the benchmark pod logs."
-          echo "Full benchmark pod logs:"
-          cat /tmp/vllm-bench.log
-          exit 1
-        fi
+            START_SECONDS=$(date +%s)
 
-        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-        python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \
-          --startup-metrics /tmp/startup-metrics.json \
-          --benchmark-results /tmp/vllm-bench-results.json \
-          --duration-seconds "$DURATION_SECONDS" \
-          --gpu-ready-seconds "$GPU_READY_SECONDS" \
-          --vllm-ready-seconds "$VLLM_READY_SECONDS" \
-          --model-load-seconds "$MODEL_LOAD_SECONDS" \
-          --gpu-node-count 1 \
-          --hourly-cost "6.98" \
-          --location "australiaeast" \
-          --cluster "ai-inference-cost" \
-          --model "Qwen/Qwen2.5-7B-Instruct" \
-          --gpu-vm-size "Standard_NC40ads_H100_v5" \
-          --target-duration-seconds 60 \
-          --timestamp "$TIMESTAMP" \
-          --run-id "$(RUN_ID)" \
-          --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
-          --pipeline-name "$(Build.DefinitionName)" \
-          --output /tmp/run-result.json
+            cat <<'EOF' | kubectl apply -f -
+            apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: vllm-bench
+              namespace: vllm-benchmark
+            spec:
+              backoffLimit: 0
+              template:
+                spec:
+                  enableServiceLinks: false
+                  restartPolicy: Never
+                  containers:
+                  - name: bench
+                    image: vllm/vllm-openai:latest
+                    command:
+                    - bash
+                    - -lc
+                    - |
+                      set -euo pipefail
+                      echo "[]" > /tmp/vllm-bench-results.json
+                      for CASE_SPEC in 30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048; do
+                        IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+                        CASE_NAME="in${CASE_INPUT_TOKENS}-out${CASE_OUTPUT_TOKENS}-rps${CASE_RPS}"
+                        CASE_RESULT="/tmp/vllm-bench-result-${CASE_NAME}.json"
+                        CASE_NUM_PROMPTS=$((CASE_RPS * 60))
+                        CASE_START_SECONDS=$(date +%s)
+                        echo "Running benchmark case ${CASE_NAME}"
+                        set +e
+                        timeout 1200s vllm bench serve \
+                          --backend openai-chat \
+                          --base-url http://vllm:8000 \
+                          --endpoint /v1/chat/completions \
+                          --model Qwen/Qwen2.5-7B-Instruct \
+                          --dataset-name random \
+                          --random-input-len "$CASE_INPUT_TOKENS" \
+                          --random-output-len "$CASE_OUTPUT_TOKENS" \
+                          --request-rate "$CASE_RPS" \
+                          --num-prompts "$CASE_NUM_PROMPTS" \
+                          --save-result \
+                          --result-filename "$CASE_RESULT"
+                        CASE_EXIT_CODE=$?
+                        set -e
+                        echo "__VLLM_CASE_JSON_BEGIN__ ${CASE_NAME} ${CASE_RPS} ${CASE_INPUT_TOKENS} ${CASE_OUTPUT_TOKENS} ${CASE_NUM_PROMPTS}"
+                        if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+                          cat "$CASE_RESULT"
+                        else
+                          CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+                          printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\n' \
+                            "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+                        fi
+                        printf '\n__VLLM_CASE_JSON_END__\n'
+                        if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+                          echo "Stopping RPS sweep after ${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
+                          break
+                        fi
+                      done
+            EOF
 
-        cat /tmp/run-result.json
-    displayName: Deploy vLLM and run benchmark
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az storage blob upload \
-          --account-name "telescopev2" \
-          --subscription "137f0351-8235-42a6-ac7a-6b46be2d21c7" \
-          --container-name "aks" \
-          --name "$(RUN_ID)/run-result.json" \
-          --file /tmp/run-result.json \
-          --auth-mode key
-    displayName: Upload result to storage account
-  - task: AzureCLI@2
-    inputs:
-      azureSubscription: Azure-for-Telescope-internal
-      scriptType: bash
-      scriptLocation: inlineScript
-      inlineScript: |
-        set -exo pipefail
-        az group delete --name "$(RUN_ID)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --yes
-    condition: always()
-    displayName: Delete resource group (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
+            kubectl wait --for=condition=complete job/vllm-bench --namespace="vllm-benchmark" --timeout=120m
+
+            END_SECONDS=$(date +%s)
+            DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
+
+            BENCH_POD=$(kubectl get pod --namespace="vllm-benchmark" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
+            kubectl logs --namespace="vllm-benchmark" "$BENCH_POD" > /tmp/vllm-bench.log
+            python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \
+              --log-file /tmp/vllm-bench.log \
+              --default-input-tokens 1024 \
+              --default-output-tokens 512 \
+              --output /tmp/vllm-bench-results.json
+
+            TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \
+              --startup-metrics /tmp/startup-metrics.json \
+              --benchmark-results /tmp/vllm-bench-results.json \
+              --duration-seconds "$DURATION_SECONDS" \
+              --gpu-ready-seconds "$GPU_READY_SECONDS" \
+              --vllm-ready-seconds "$VLLM_READY_SECONDS" \
+              --model-load-seconds "$MODEL_LOAD_SECONDS" \
+              --gpu-node-count 1 \
+              --hourly-cost "6.98" \
+              --location "australiaeast" \
+              --cluster "ai-inference-cost" \
+              --model "Qwen/Qwen2.5-7B-Instruct" \
+              --gpu-vm-size "Standard_NC40ads_H100_v5" \
+              --target-duration-seconds 60 \
+              --timestamp "$TIMESTAMP" \
+              --run-id "$(RUN_ID)" \
+              --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
+              --pipeline-name "$(Build.DefinitionName)" \
+              --scenario "vllm-qwen25-7b-cost-efficiency-rps-sweep" \
+              --runtime "vllm" \
+              --serving-mode "direct_aks" \
+              --output /tmp/run-result.json
+
+            cat /tmp/run-result.json
+        displayName: Deploy vLLM on direct AKS and run benchmark
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az storage blob upload \
+              --account-name "telescopev2" \
+              --subscription "137f0351-8235-42a6-ac7a-6b46be2d21c7" \
+              --container-name "aks" \
+              --name "$(RUN_ID)/run-result.json" \
+              --file /tmp/run-result.json \
+              --auth-mode key
+        displayName: Upload result to storage account
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az group delete --name "$(RUN_ID)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --yes
+        condition: always()
+        displayName: Delete resource group (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
+  - stage: benchmark_aimanager
+    displayName: AI Manager benchmark
+    jobs:
+    - job: aimanager_qwen35_9b
+      displayName: 'AI Manager: Qwen3.5 9B benchmark'
+      timeoutInMinutes: 300
+      steps:
+      - bash: |
+          set -eo pipefail
+
+          job_id="$(System.JobId)"
+          RUN_ID=$(Build.BuildId)-${job_id:0:8}
+          echo "Run ID: $RUN_ID"
+
+          echo "##vso[task.setvariable variable=RUN_ID]$RUN_ID"
+        displayName: Set Run ID
+      - bash: |-
+          set -exo pipefail
+          pip3 install --upgrade "pip<24"
+          pip3 install -r $(Pipeline.Workspace)/s/modules/python/requirements.txt
+        displayName: Install Python dependencies
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az account set --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
+            az config set defaults.location="australiaeast"
+            az account show
+        displayName: Login to Azure
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az group create \
+              --name "aimgr-$(Build.BuildId)" \
+              --location "australiaeast" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --tags scenario=aimanager-vllm-qwen35-9b
+        displayName: Create resource group in australiaeast (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az version
+            az config set extension.dynamic_install_allow_preview=true
+            az extension add --name aks-preview --upgrade --allow-preview true || az extension add --name aks-preview --upgrade || az extension update --name aks-preview || true
+            az extension add --name aimanager --upgrade --allow-preview true || az extension update --name aimanager || true
+
+            az aks create \
+              --name "ai-aimanager-bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --location "australiaeast" \
+              --tier standard \
+              --nodepool-name systempool \
+              --node-count 2 \
+              --node-vm-size "Standard_D8s_v5" \
+              --network-plugin azure \
+              --network-dataplane cilium \
+              --outbound-type managedNATGateway \
+              --enable-managed-identity \
+              --enable-aad \
+              --enable-azure-rbac \
+              --generate-ssh-keys
+
+            az aks nodepool add \
+              --cluster-name "ai-aimanager-bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --name "gpupool" \
+              --node-vm-size "Standard_NC40ads_H100_v5" \
+              --node-count 1 \
+              --node-taints sku=gpu:NoSchedule \
+              --gpu-driver-mode DevicePlugin \
+              --enable-managed-gpu true
+
+            for i in $(seq 1 80); do
+              CLUSTER_STATE=$(az aks show \
+                --name "ai-aimanager-bench" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --query provisioningState -o tsv)
+              GPU_POOL_STATE=$(az aks nodepool show \
+                --cluster-name "ai-aimanager-bench" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --name "gpupool" \
+                --query provisioningState -o tsv)
+              if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+                break
+              fi
+              echo "Waiting for AKS + managed GPU pool. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE"
+              sleep 30
+            done
+
+            if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
+              echo "AKS cluster or managed GPU nodepool failed to reach Succeeded."
+              az aks show --name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+              az aks nodepool show --cluster-name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --name "gpupool" -o json
+              exit 1
+            fi
+
+            CLUSTER_ID="/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/resourceGroups/aimgr-$(Build.BuildId)/providers/Microsoft.ContainerService/managedClusters/ai-aimanager-bench"
+            az aimanager create \
+              --name "aimgr-bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --location "australiaeast" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --identity-type SystemAssigned \
+              --cluster-resource-id "$CLUSTER_ID" \
+              --sku Basic
+
+            for i in $(seq 1 60); do
+              AIM_STATE=$(az aimanager show \
+                --name "aimgr-bench" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --query provisioningState -o tsv)
+              echo "AI Manager provisioningState: $AIM_STATE"
+              if [ "$AIM_STATE" = "Succeeded" ]; then
+                break
+              fi
+              if [ "$AIM_STATE" = "Failed" ]; then
+                az aimanager show --name "aimgr-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+                exit 1
+              fi
+              sleep 30
+            done
+
+            if [ "$AIM_STATE" != "Succeeded" ]; then
+              echo "AI Manager did not reach Succeeded."
+              az aimanager show --name "aimgr-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+              exit 1
+            fi
+
+            az aimanager namespace create \
+              --name "bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --aimanager-name "aimgr-bench" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
+        displayName: Create standard AKS cluster and attach AI Manager
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az aks get-credentials \
+              --name "ai-aimanager-bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --overwrite-existing
+        displayName: Get credentials for ai-aimanager-bench
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            if ! command -v kubelogin >/dev/null 2>&1; then
+              KUBELOGIN_BIN="$HOME/.azure-kubelogin/kubelogin"
+              KUBECTL_BIN="$HOME/.azure-kubectl/kubectl"
+              az aks install-cli --install-location "$KUBECTL_BIN" --kubelogin-install-location "$KUBELOGIN_BIN"
+              export PATH="$(dirname "$KUBELOGIN_BIN"):$PATH"
+            fi
+            kubelogin convert-kubeconfig -l azurecli
+
+            kubectl create namespace "vllm-benchmark" --dry-run=client -o yaml | kubectl apply -f -
+
+            DEPLOY_START_SECONDS=$(date +%s)
+            az aimanager namespace modeldeployment create \
+              --name "qwen35-9b" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --aimanager-name "aimgr-bench" \
+              --namespace-name "bench" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --target-port 8000 \
+              --model-resource-name "Qwen/Qwen3.5-9B-Instruct" \
+              --model-resource-id "/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/providers/Microsoft.MachineLearningServices/locations/australiaeast/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4" \
+              --engine-name vllm \
+              --engine-version 0.10.2
+
+            DEPLOY_READY=false
+            for i in $(seq 1 100); do
+              DEPLOY_STATE=$(az aimanager namespace modeldeployment show \
+                --name "qwen35-9b" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --aimanager-name "aimgr-bench" \
+                --namespace-name "bench" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --query provisioningState -o tsv)
+              READY_REPLICAS=$(az aimanager namespace modeldeployment show \
+                --name "qwen35-9b" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --aimanager-name "aimgr-bench" \
+                --namespace-name "bench" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+                --query properties.currentState.readyReplicas -o tsv)
+
+              echo "AI Manager deployment state=$DEPLOY_STATE readyReplicas=$READY_REPLICAS"
+              if [ -z "$READY_REPLICAS" ]; then
+                READY_REPLICAS=0
+              fi
+              if [ "$DEPLOY_STATE" = "Succeeded" ] && [ "$READY_REPLICAS" -ge 1 ]; then
+                DEPLOY_READY=true
+                break
+              fi
+              if [ "$DEPLOY_STATE" = "Failed" ]; then
+                az aimanager namespace modeldeployment show \
+                  --name "qwen35-9b" \
+                  --resource-group "aimgr-$(Build.BuildId)" \
+                  --aimanager-name "aimgr-bench" \
+                  --namespace-name "bench" \
+                  --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+                kubectl get inferenceset -A || true
+                exit 1
+              fi
+              sleep 30
+            done
+
+            if [ "$DEPLOY_READY" != "true" ]; then
+              echo "AI Manager model deployment did not become ready in time."
+              az aimanager namespace modeldeployment show \
+                --name "qwen35-9b" \
+                --resource-group "aimgr-$(Build.BuildId)" \
+                --aimanager-name "aimgr-bench" \
+                --namespace-name "bench" \
+                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
+              kubectl get inferenceset -A || true
+              exit 1
+            fi
+
+            AIMANAGER_READY_SECONDS=$(($(date +%s) - DEPLOY_START_SECONDS))
+            GPU_READY_SECONDS=0
+            VLLM_READY_SECONDS=$AIMANAGER_READY_SECONDS
+            MODEL_LOAD_SECONDS=""
+
+            AIMANAGER_ENDPOINT=$(az aimanager namespace modeldeployment show \
+              --name "qwen35-9b" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --aimanager-name "aimgr-bench" \
+              --namespace-name "bench" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --query properties.endpoint -o tsv)
+
+            AIMANAGER_API_KEY=$(az aimanager namespace modeldeployment list-accesskeys \
+              --name "qwen35-9b" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --aimanager-name "aimgr-bench" \
+              --namespace-name "bench" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --query primaryKey -o tsv)
+
+            if [ -z "$AIMANAGER_ENDPOINT" ] || [ -z "$AIMANAGER_API_KEY" ]; then
+              echo "AI Manager endpoint or key is empty."
+              exit 1
+            fi
+
+            cat > /tmp/startup-metrics.json <<EOF
+            {}
+            EOF
+
+            START_SECONDS=$(date +%s)
+
+            cat <<'EOF' | kubectl apply -f -
+            apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: vllm-bench
+              namespace: vllm-benchmark
+            spec:
+              backoffLimit: 0
+              template:
+                spec:
+                  enableServiceLinks: false
+                  restartPolicy: Never
+                  containers:
+                  - name: bench
+                    image: vllm/vllm-openai:latest
+                    env:
+                    - name: OPENAI_API_KEY
+                      value: "$AIMANAGER_API_KEY"
+                    command:
+                    - bash
+                    - -lc
+                    - |
+                      set -euo pipefail
+                      echo "[]" > /tmp/vllm-bench-results.json
+                      for CASE_SPEC in 30:512:128 35:512:128 40:512:128 5:1024:512 10:1024:512 15:1024:512 1:2048:2048 2:2048:2048 3:2048:2048 5:2048:2048; do
+                        IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+                        CASE_NAME="in${CASE_INPUT_TOKENS}-out${CASE_OUTPUT_TOKENS}-rps${CASE_RPS}"
+                        CASE_RESULT="/tmp/vllm-bench-result-${CASE_NAME}.json"
+                        CASE_NUM_PROMPTS=$((CASE_RPS * 60))
+                        CASE_START_SECONDS=$(date +%s)
+                        echo "Running benchmark case ${CASE_NAME}"
+                        set +e
+                        timeout 1200s vllm bench serve \
+                          --backend openai-chat \
+                          --base-url "$AIMANAGER_ENDPOINT" \
+                          --endpoint /chat/completions \
+                          --model qwen35-9b \
+                          --dataset-name random \
+                          --random-input-len "$CASE_INPUT_TOKENS" \
+                          --random-output-len "$CASE_OUTPUT_TOKENS" \
+                          --request-rate "$CASE_RPS" \
+                          --num-prompts "$CASE_NUM_PROMPTS" \
+                          --save-result \
+                          --result-filename "$CASE_RESULT"
+                        CASE_EXIT_CODE=$?
+                        set -e
+                        echo "__VLLM_CASE_JSON_BEGIN__ ${CASE_NAME} ${CASE_RPS} ${CASE_INPUT_TOKENS} ${CASE_OUTPUT_TOKENS} ${CASE_NUM_PROMPTS}"
+                        if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+                          cat "$CASE_RESULT"
+                        else
+                          CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+                          printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\n' \
+                            "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+                        fi
+                        printf '\n__VLLM_CASE_JSON_END__\n'
+                        if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+                          echo "Stopping RPS sweep after ${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
+                          break
+                        fi
+                      done
+            EOF
+
+            kubectl wait --for=condition=complete job/vllm-bench --namespace="vllm-benchmark" --timeout=120m
+
+            END_SECONDS=$(date +%s)
+            DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
+
+            BENCH_POD=$(kubectl get pod --namespace="vllm-benchmark" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
+            kubectl logs --namespace="vllm-benchmark" "$BENCH_POD" > /tmp/vllm-bench.log
+            python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \
+              --log-file /tmp/vllm-bench.log \
+              --default-input-tokens 1024 \
+              --default-output-tokens 512 \
+              --output /tmp/vllm-bench-results.json
+
+            TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \
+              --startup-metrics /tmp/startup-metrics.json \
+              --benchmark-results /tmp/vllm-bench-results.json \
+              --duration-seconds "$DURATION_SECONDS" \
+              --gpu-ready-seconds "$GPU_READY_SECONDS" \
+              --vllm-ready-seconds "$VLLM_READY_SECONDS" \
+              --model-load-seconds "$MODEL_LOAD_SECONDS" \
+              --gpu-node-count 1 \
+              --hourly-cost "6.98" \
+              --location "australiaeast" \
+              --cluster "aimgr-bench" \
+              --model "Qwen/Qwen3.5-9B-Instruct" \
+              --gpu-vm-size "Standard_NC40ads_H100_v5" \
+              --target-duration-seconds 60 \
+              --timestamp "$TIMESTAMP" \
+              --run-id "$(RUN_ID)" \
+              --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
+              --pipeline-name "$(Build.DefinitionName)" \
+              --scenario "aimanager-qwen35-9b-cost-efficiency-rps-sweep" \
+              --runtime "vllm" \
+              --serving-mode "aimanager" \
+              --output /tmp/run-result.json
+
+            cat /tmp/run-result.json
+        displayName: Deploy AI Manager model and run benchmark
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az storage blob upload \
+              --account-name "telescopev2" \
+              --subscription "137f0351-8235-42a6-ac7a-6b46be2d21c7" \
+              --container-name "aks" \
+              --name "$(RUN_ID)/run-result.json" \
+              --file /tmp/run-result.json \
+              --auth-mode key
+        displayName: Upload result to storage account
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: Azure-for-Telescope-internal
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -exo pipefail
+            az group delete --name "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --yes
+        condition: always()
+        displayName: Delete resource group (f6e2f77f-9959-42ad-87f0-c30a6abc0133)

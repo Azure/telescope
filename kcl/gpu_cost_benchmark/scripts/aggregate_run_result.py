@@ -22,6 +22,9 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--pipeline-name", required=True)
+    parser.add_argument("--scenario", default="vllm-qwen25-7b-cost-efficiency-rps-sweep")
+    parser.add_argument("--runtime", default="vllm")
+    parser.add_argument("--serving-mode", default="direct_aks")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
@@ -85,11 +88,12 @@ def main():
     }
 
     result = {
-        "scenario": "vllm-qwen25-7b-cost-efficiency-rps-sweep",
+        "scenario": args.scenario,
         "region": args.location,
         "cluster": args.cluster,
         "model": args.model,
-        "runtime": "vllm",
+        "runtime": args.runtime,
+        "serving_mode": args.serving_mode,
         "gpu_vm_size": args.gpu_vm_size,
         "gpu_node_count": args.gpu_node_count,
         "request_rates": [1, 2, 3, 5, 10, 15],
