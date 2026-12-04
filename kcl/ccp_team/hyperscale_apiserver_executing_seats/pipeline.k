@@ -176,16 +176,18 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                 bash = """
 set -euo pipefail
 render_manifest() {
-  local driver_count="$1"
-  local namespace="$2"
-  local rbac_name="$3"
-  local output_path="$4"
-  local load_test_throughput="$5"
+  local source_path="$1"
+  local driver_count="$2"
+  local namespace="$3"
+  local rbac_name="$4"
+  local output_path="$5"
+  local throughput="$6"
   sed \\
     -e "s/__CL2_DRIVER_COUNT__/$driver_count/g" \\
     -e "s/__CL2_NAMESPACE__/$namespace/g" \\
     -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \\
-    -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$load_test_throughput/g" \\
+    -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \\
+    -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \\
     -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
@@ -194,7 +196,7 @@ render_manifest() {
     -e 's/__CL2_BIG_GROUP_SIZE__/${cl2Config.bigGroupSize}/g' \\
     -e 's/__CL2_MEDIUM_GROUP_SIZE__/${cl2Config.mediumGroupSize}/g' \\
     -e 's/__CL2_SMALL_GROUP_SIZE__/${cl2Config.smallGroupSize}/g' \\
-    cl2.yaml > "$output_path"
+    "$source_path" > "$output_path"
 
   if grep -q '__CL2_[A-Z_]*__' "$output_path"; then
     echo "Unresolved CL2 template placeholders in $output_path" >&2
@@ -202,9 +204,9 @@ render_manifest() {
   fi
 }
 
-render_manifest ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml 750
+render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml 750
 """ + ("""
-render_manifest 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 500
+render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 600
 """ if size == "H8" else "")
             },
             k8s.RunClusterLoader2(

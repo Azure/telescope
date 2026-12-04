@@ -10,14 +10,29 @@ indexed Job runs four drivers in `clusterloader2-second`, starting 30 minutes
 after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
-Both waves explicitly size their workload for 18,000 nodes, not the provisioned
-22,000. Each driver targets 449,460 initial load Deployments. Initial-wave drivers
-target 750 pods/second each; second-wave drivers target 500 pods/second each
-(2,000 pods/second combined). The randomized creation scheduling windows are
-600 and 900 seconds, respectively. These targets do not cap HTTP retry traffic.
-Scaling and deletion timings also derive from each wave's throughput.
+The initial wave explicitly sizes its workload for 18,000 nodes, not the
+provisioned 22,000. Each driver targets 449,460 initial load Deployments at
+750 pods/second, with a randomized creation scheduling window of 600 seconds.
+Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads.
+
+The second wave uses the separate `cl2-secrets.yaml` manifest. It creates only
+Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,
+Pod, or reconciliation/measurement modules from the initial wave. Each driver
+creates 10,800 Secrets in each of 100 namespaces: 1,080,000 Secrets per driver,
+or 4,320,000 across all four drivers. The Secret count is independent of node
+count. A dedicated global QPS tuning set paces creation at 600 operations/second
+per driver (2,400 combined), with burst 100. This gives a nominal 30-minute
+creation schedule, not a hard runtime limit or a guarantee of successful writes.
+Neither wave's pacing caps HTTP retries.
+
+The Secret creation step is named so CL2 logs/reports its execution time.
+Seats, Secret CREATE response rates, and Secret-shard storage usage should be
+measured over this phase. There is no Secret deletion phase or automatic workload
+namespace deletion in the second wave; Secrets remain until explicit cleanup or
+cluster deletion. Even with a small payload, metadata, encryption, and etcd
+overhead can exhaust the Secret shard. This workload does not bound live storage.
 
 Each wave has separate configuration and RBAC bindings. CL2 generates a random
 workload namespace prefix per driver; stale namespace deletion is disabled so

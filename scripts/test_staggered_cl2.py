@@ -89,6 +89,18 @@ class TestStaggeredCl2(unittest.TestCase):
     def steps(self, tier):
         return next(stage for stage in self.pipeline["stages"] if stage["stage"] == tier)["jobs"][0]["steps"]
 
+    def render_waves(self, tier="H8"):
+        render = next(step for step in self.steps(tier) if step.get("displayName") == "Render CL2 manifest")
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            for name in ("cl2.yaml", "cl2-secrets.yaml"):
+                shutil.copyfile(SCENARIO / name, workspace / name)
+            subprocess.run(["bash"], input=render["bash"], text=True, cwd=directory, check=True)
+            return [
+                list(yaml.safe_load_all(path.read_text()))
+                for path in sorted(workspace.glob("*-rendered.yaml"))
+            ]
+
     def run_jobs(self, tier="H8", first="Complete", second="Complete", second_apply_fails=False):
         step = next(step for step in self.steps(tier) if step.get("displayName") == "Run cluster loader 2")
         with tempfile.TemporaryDirectory() as directory:
@@ -158,18 +170,11 @@ class TestStaggeredCl2(unittest.TestCase):
                 ])
 
     def test_rendered_waves_are_isolated_and_fit_provisioned_pod_capacity(self):
-        render = next(step for step in self.steps("H8") if step.get("displayName") == "Render CL2 manifest")
         create_kwok = next(step for step in self.steps("H8") if step.get("displayName") == "Create KWOK Nodes")["inputs"]["inlineScript"]
         kwok_nodes = int(re.search(r"--node-count\s+(\d+)", create_kwok).group(1))
         pod_slots = int(re.search(r"--node-pods\s+(\d+)", create_kwok).group(1))
         nodes_per_controller = int(re.search(r"--nodes-per-controller\s+(\d+)", create_kwok).group(1))
-        with tempfile.TemporaryDirectory() as directory:
-            shutil.copyfile(SCENARIO / "cl2.yaml", Path(directory) / "cl2.yaml")
-            subprocess.run(["bash"], input=render["bash"], text=True, cwd=directory, check=True)
-            manifests = [
-                list(yaml.safe_load_all((Path(directory) / name).read_text()))
-                for name in ("cl2-rendered.yaml", "cl2-second-rendered.yaml")
-            ]
+        manifests = self.render_waves()
         scoped_names = []
         total_pods = 0
         driver_counts = []
@@ -188,19 +193,17 @@ class TestStaggeredCl2(unittest.TestCase):
             self.assertIn(binding["roleRef"]["name"], roles)
             self.assertEqual(binding["subjects"][0]["namespace"], namespace)
             scoped_names.append({(item["kind"], item["metadata"]["name"]) for item in documents if item["kind"].startswith("ClusterRole")})
-            overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
-            values = yaml.safe_load(overrides["data"]["override.yaml"])
-            self.assertEqual(
-                values["CL2_LOAD_TEST_THROUGHPUT"],
-                500 if namespace == "clusterloader2-second" else 750,
-            )
-            self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
             args = job["spec"]["template"]["spec"]["containers"][0]["args"]
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
-            pods_per_namespace = 100 * values["PODS_PER_NODE"]
-            load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-            total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
+            if namespace == "clusterloader2":
+                overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
+                values = yaml.safe_load(overrides["data"]["override.yaml"])
+                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 750)
+                self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
+                pods_per_namespace = 100 * values["PODS_PER_NODE"]
+                load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
+                total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
         self.assertLess(total_pods, kwok_nodes * pod_slots)
@@ -211,6 +214,62 @@ class TestStaggeredCl2(unittest.TestCase):
         controller_nodes = int(re.search(r"--node-count\s+(\d+)", controller_pool).group(1))
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
+
+    def test_second_wave_runs_only_secret_creation_with_thirty_minute_nominal_schedule(self):
+        documents = self.render_waves()[1]
+        job = next(item for item in documents if item["kind"] == "Job")
+        self.assertEqual(job["metadata"]["namespace"], "clusterloader2-second")
+        self.assertEqual(job["spec"]["completionMode"], "Indexed")
+        self.assertEqual(job["spec"]["backoffLimitPerIndex"], 0)
+        self.assertNotIn("backoffLimit", job["spec"])
+        self.assertNotIn("maxFailedIndexes", job["spec"])
+        pod = job["spec"]["template"]["spec"]
+        container = pod["containers"][0]
+        config_path = next(arg.split("=", 1)[1] for arg in container["args"] if arg.startswith("--testconfig="))
+        self.assertFalse(any(arg.startswith("--testoverrides=") for arg in container["args"]))
+        mounts = {
+            mount["mountPath"]: mount
+            for mount in container["volumeMounts"]
+        }
+        config_mount = mounts["/root/perf-tests/clusterloader2/" + config_path]
+        volume = next(item for item in pod["volumes"] if item["name"] == config_mount["name"])
+        configmap = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == volume["configMap"]["name"])
+        config = yaml.safe_load(configmap["data"][config_mount["subPath"]])
+        self.assertFalse(config["namespace"]["deleteStaleNamespaces"])
+        self.assertFalse(config["namespace"]["deleteAutomanagedNamespaces"])
+        self.assertEqual(len(config["steps"]), 1)
+        step = config["steps"][0]
+        self.assertNotIn("module", step)
+        self.assertNotIn("measurements", step)
+        self.assertEqual(len(step["phases"]), 1)
+        phase = step["phases"][0]
+        self.assertEqual(phase["namespaceRange"], {"min": 1, "max": config["namespace"]["number"]})
+        self.assertEqual(len(phase["objectBundle"]), 1)
+        template_path = phase["objectBundle"][0]["objectTemplatePath"]
+        template_mount = mounts[str(Path(config_mount["mountPath"]).parent / template_path)]
+        self.assertEqual(template_mount["name"], volume["name"])
+        template = configmap["data"][template_mount["subPath"]]
+        secret = yaml.safe_load(template.replace("{{.Name}}", "secret-0"))
+        self.assertEqual(secret["kind"], "Secret")
+        self.assertEqual(secret["type"], "Opaque")
+        self.assertEqual(sum(len(value.encode("ascii")) for value in secret["stringData"].values()), 128)
+        self.assertEqual(set(configmap["data"]), {config_mount["subPath"], template_mount["subPath"]})
+        tuning = next(item for item in config["tuningSets"] if item["name"] == phase["tuningSet"])
+        qps = tuning["globalQPSLoad"]["qps"]
+        secret_count = config["namespace"]["number"] * phase["replicasPerNamespace"]
+        self.assertEqual(qps, 600)
+        self.assertEqual(secret_count, 1080000)
+        self.assertEqual(secret_count / qps, 30 * 60)
+        self.assertEqual(secret_count * job["spec"]["parallelism"], 4320000)
+
+    def test_other_tiers_keep_single_deployment_wave(self):
+        for tier in ("H2", "H4"):
+            with self.subTest(tier=tier):
+                manifests = self.render_waves(tier)
+                self.assertEqual(len(manifests), 1)
+                configmap = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-testconfig")
+                self.assertIn("deployment.yaml", configmap["data"])
+                self.assertNotIn("secret.yaml", configmap["data"])
 
 
 if __name__ == "__main__":
