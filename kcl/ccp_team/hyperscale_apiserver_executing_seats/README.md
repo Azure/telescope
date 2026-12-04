@@ -6,16 +6,18 @@ parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The initial indexed CL2 Job runs eight drivers in `clusterloader2`. A second
-indexed Job runs four drivers in `clusterloader2-second`, starting 30 minutes
+indexed Job runs four drivers in `clusterloader2-second`, starting 10 minutes
 after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
-The initial wave explicitly sizes its workload for 18,000 nodes, not the
-provisioned 22,000. Each driver targets 449,460 initial load Deployments at
-750 pods/second, with a randomized creation scheduling window of 600 seconds.
+The initial wave explicitly sizes its workload for 18,000 nodes at 40 pods/node,
+not the provisioned 22,000. Each driver targets 719,460 initial load Deployments at
+600 pods/second, with a randomized creation scheduling window of 1,200 seconds.
+The eight drivers target 5,755,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
-DaemonSet and scheduler-throughput workloads.
+DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
+enough main-etcd space for the larger Deployment and ReplicaSet workload.
 
 The second wave uses the separate `cl2-secrets.yaml` manifest. It creates only
 Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,

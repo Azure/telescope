@@ -135,7 +135,7 @@ class TestStaggeredCl2(unittest.TestCase):
             )
             return result, json.loads(state_path.read_text())["events"]
 
-    def test_second_wave_launches_at_original_start_plus_thirty_minutes_for_either_first_outcome(self):
+    def test_second_wave_launches_at_original_start_plus_ten_minutes_for_either_first_outcome(self):
         for condition, expected_status in (("Complete", 0), ("Failed", 1)):
             with self.subTest(first=condition):
                 result, events = self.run_jobs(first=condition)
@@ -143,7 +143,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 launches = [event for event in events if event[0] == "apply"]
                 self.assertEqual(launches, [
                     ["apply", "clusterloader2", 140],
-                    ["apply", "clusterloader2-second", 1900],
+                    ["apply", "clusterloader2-second", 700],
                 ])
                 self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
 
@@ -199,10 +199,12 @@ class TestStaggeredCl2(unittest.TestCase):
             if namespace == "clusterloader2":
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
-                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 750)
+                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 600)
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
+                self.assertEqual(load_pods, 719460)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 20 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
@@ -270,6 +272,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 configmap = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-testconfig")
                 self.assertIn("deployment.yaml", configmap["data"])
                 self.assertNotIn("secret.yaml", configmap["data"])
+                overrides = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
+                self.assertEqual(yaml.safe_load(overrides["data"]["override.yaml"])["CL2_LOAD_TEST_THROUGHPUT"], 750)
 
 
 if __name__ == "__main__":
