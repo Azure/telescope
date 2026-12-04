@@ -204,7 +204,7 @@ render_manifest() {
   fi
 }
 
-render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${600 if size == "H8" else 750}
+render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
 """ + ("""
 render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 600
 """ if size == "H8" else "")

@@ -1009,7 +1009,7 @@ stages:
           fi
         }
 
-        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 600
+        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
         render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 600
       workingDirectory: $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats
       displayName: Render CL2 manifest
