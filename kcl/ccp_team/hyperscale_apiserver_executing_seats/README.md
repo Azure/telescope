@@ -6,8 +6,8 @@ parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The initial indexed CL2 Job runs eight drivers in `clusterloader2`. A second
-indexed Job runs four drivers in `clusterloader2-second`, starting 10 minutes
-after the first Job's Kubernetes `status.startTime`. Both waves use the same
+indexed Job runs four drivers in `clusterloader2-second`, with no configured
+delay after the first Job's Kubernetes `status.startTime` is available. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
 The initial wave explicitly sizes its workload for 18,000 nodes at 40 pods/node,
@@ -40,7 +40,7 @@ Each wave has separate configuration and RBAC bindings. CL2 generates a random
 workload namespace prefix per driver; stale namespace deletion is disabled so
 one driver does not remove another driver's workload.
 
-The second wave still launches if the first Job fails before the delay expires.
+The second wave still launches if the first Job has already failed.
 The runner waits for both Jobs and reports failure if either fails. Automatic
 cluster cleanup cannot begin while either wave is still being monitored.
 `keep_cluster=true` retains the cluster after the run.

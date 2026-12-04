@@ -135,7 +135,7 @@ class TestStaggeredCl2(unittest.TestCase):
             )
             return result, json.loads(state_path.read_text())["events"]
 
-    def test_second_wave_launches_at_original_start_plus_ten_minutes_for_either_first_outcome(self):
+    def test_second_wave_launches_without_delay_for_either_first_outcome(self):
         for condition, expected_status in (("Complete", 0), ("Failed", 1)):
             with self.subTest(first=condition):
                 result, events = self.run_jobs(first=condition)
@@ -143,7 +143,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 launches = [event for event in events if event[0] == "apply"]
                 self.assertEqual(launches, [
                     ["apply", "clusterloader2", 140],
-                    ["apply", "clusterloader2-second", 700],
+                    ["apply", "clusterloader2-second", 140],
                 ])
                 self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
 

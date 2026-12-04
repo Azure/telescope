@@ -1121,8 +1121,8 @@ stages:
               exit 1
             fi
             start_seconds="$(date -u -d "$start_time" +%s)" || exit 1
-            remaining_seconds=$((start_seconds + 600 - $(date +%s)))
-            echo "CL2 Job $namespace/$job_name started at $start_time; launching $delayed_namespace/$delayed_job_name 600 seconds later."
+            remaining_seconds=$((start_seconds + 0 - $(date +%s)))
+            echo "CL2 Job $namespace/$job_name started at $start_time; launching $delayed_namespace/$delayed_job_name 0 seconds later."
             if [ "$remaining_seconds" -gt 0 ]; then
               sleep "$remaining_seconds"
             fi
