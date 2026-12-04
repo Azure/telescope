@@ -217,7 +217,7 @@ class TestStaggeredCl2(unittest.TestCase):
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_second_wave_runs_only_secret_creation_with_twenty_minute_nominal_schedule(self):
+    def test_second_wave_runs_only_secret_creation_with_fifteen_minute_nominal_schedule(self):
         documents = self.render_waves()[1]
         job = next(item for item in documents if item["kind"] == "Job")
         self.assertEqual(job["metadata"]["namespace"], "clusterloader2-second")
@@ -259,10 +259,10 @@ class TestStaggeredCl2(unittest.TestCase):
         tuning = next(item for item in config["tuningSets"] if item["name"] == phase["tuningSet"])
         qps = tuning["globalQPSLoad"]["qps"]
         secret_count = config["namespace"]["number"] * phase["replicasPerNamespace"]
-        self.assertEqual(qps, 900)
+        self.assertEqual(qps, 1200)
         self.assertEqual(tuning["globalQPSLoad"]["burst"], 100)
         self.assertEqual(secret_count, 1080000)
-        self.assertEqual(secret_count / qps, 20 * 60)
+        self.assertEqual(secret_count / qps, 15 * 60)
         self.assertEqual(secret_count * job["spec"]["parallelism"], 4320000)
 
     def test_other_tiers_keep_single_deployment_wave(self):
