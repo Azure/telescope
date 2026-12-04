@@ -6,7 +6,7 @@ metadata:
 data:
   override.yaml: |
     NODES: 12000
-    PODS_PER_NODE: 3
+    PODS_PER_NODE: 50
     BIG_GROUP_SIZE: 1
     MEDIUM_GROUP_SIZE: 1
     SMALL_GROUP_SIZE: 1
@@ -19,7 +19,7 @@ data:
     CL2_EXIT_AFTER_EXEC: true
     CL2_ENABLE_PVS: false
     CL2_ENABLE_CLUSTER_OOMS_TRACKER: false
-    CL2_DEFAULT_QPS: 4000
+    CL2_DEFAULT_QPS: 1000
     CL2_RUN_ON_ARM_NODES: true
 ---
 apiVersion: batch/v1
@@ -261,16 +261,6 @@ data:
             objectTemplatePath: daemonset-priorityclass.yaml
 
     # Moved from reconcile-objects.yaml to mitigate https://github.com/kubernetes/kubernetes/issues/96635.
-    # TODO(https://github.com/kubernetes/perf-tests/issues/1823): Merge back to reconcile-objects.yaml once the k/k bug is fixed.
-    - module:
-        path: /modules/configmaps-secrets.yaml
-        params:
-          actionName: create
-          tuningSet: default
-          namespaces: {{$namespaces}}
-          bigDeploymentsPerNamespace: {{$bigDeploymentsPerNamespace}}
-          mediumDeploymentsPerNamespace: {{$mediumDeploymentsPerNamespace}}
-          smallDeploymentsPerNamespace: {{$smallDeploymentsPerNamespace}}
 
     - module:
         path: /modules/reconcile-objects.yaml
@@ -512,16 +502,6 @@ data:
           action: "delete"
     {{end}}
     {{end}}
-
-    - module:
-        path: /modules/configmaps-secrets.yaml
-        params:
-          actionName: delete
-          tuningSet: default
-          namespaces: {{$namespaces}}
-          bigDeploymentsPerNamespace: 0
-          mediumDeploymentsPerNamespace: 0
-          smallDeploymentsPerNamespace: 0
 
     - name: Deleting PriorityClass for DaemonSets
       phases:
