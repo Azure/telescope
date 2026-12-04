@@ -36,7 +36,7 @@ stages:
         inlineScript: |
           set -exo pipefail
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
-          az config set defaults.location="swedencentral"
+          az config set defaults.location="southeastasia"
           az account show
       displayName: Login to Azure
     - task: AzureCLI@2
@@ -48,10 +48,10 @@ stages:
           set -exo pipefail
           az group create \
             --name "$(RUN_ID)" \
-            --location "swedencentral" \
+            --location "southeastasia" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
 
-      displayName: Create resource group in swedencentral (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
+      displayName: Create resource group in southeastasia (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -65,7 +65,7 @@ stages:
               --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
               --resource-group "$(RUN_ID)" \
               --name "stg-H2-hyperscale-apiserver-seats" \
-              --location "swedencentral" \
+              --location "southeastasia" \
               --kubernetes-version "1.36" \
               --node-os-upgrade-channel none \
               --dns-name-prefix "stg-H2-hyperscale-apiserver-seats-dns" \
@@ -368,7 +368,7 @@ stages:
         inlineScript: |
           set -exo pipefail
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
-          az config set defaults.location="swedencentral"
+          az config set defaults.location="southeastasia"
           az account show
       displayName: Login to Azure
     - task: AzureCLI@2
@@ -380,10 +380,10 @@ stages:
           set -exo pipefail
           az group create \
             --name "$(RUN_ID)" \
-            --location "swedencentral" \
+            --location "southeastasia" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
 
-      displayName: Create resource group in swedencentral (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
+      displayName: Create resource group in southeastasia (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -397,7 +397,7 @@ stages:
               --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
               --resource-group "$(RUN_ID)" \
               --name "stg-H4-hyperscale-apiserver-seats" \
-              --location "swedencentral" \
+              --location "southeastasia" \
               --kubernetes-version "1.36" \
               --node-os-upgrade-channel none \
               --dns-name-prefix "stg-H4-hyperscale-apiserver-seats-dns" \
@@ -700,7 +700,7 @@ stages:
         inlineScript: |
           set -exo pipefail
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
-          az config set defaults.location="swedencentral"
+          az config set defaults.location="southeastasia"
           az account show
       displayName: Login to Azure
     - task: AzureCLI@2
@@ -712,10 +712,10 @@ stages:
           set -exo pipefail
           az group create \
             --name "$(RUN_ID)" \
-            --location "swedencentral" \
+            --location "southeastasia" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
 
-      displayName: Create resource group in swedencentral (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
+      displayName: Create resource group in southeastasia (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -729,7 +729,7 @@ stages:
               --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
               --resource-group "$(RUN_ID)" \
               --name "stg-H8-hyperscale-apiserver-seats" \
-              --location "swedencentral" \
+              --location "southeastasia" \
               --kubernetes-version "1.36" \
               --node-os-upgrade-channel none \
               --dns-name-prefix "stg-H8-hyperscale-apiserver-seats-dns" \

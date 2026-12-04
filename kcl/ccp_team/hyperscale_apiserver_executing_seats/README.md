@@ -2,11 +2,12 @@
 
 This experiment branches from run **88745**, commit
 `98b02295fa8566de1072c6be9fe8bc547bf9e07a`. Its workload settings are
-unchanged: H8 launches a single wave of eight drivers at 800 pods/s per
+unchanged apart from the region: H8 launches a single wave of eight drivers at 800 pods/s per
 driver, on eight `Standard_D16dS_v4` runners, requesting 6 CPUs and 32Gi per
-driver. It retains Sweden Central, 18,000 H8 KWOK nodes, the original
+driver. The pipeline now uses Southeast Asia instead of Sweden Central
+for all tiers. It retains 18,000 H8 KWOK nodes, the original
 `NODES: 12000` override, 25 pods/node, QPS 350, burst 100, the original image/arguments, and no
-per-Deployment ConfigMap or Secret bundles. H2/H4 settings are unchanged.
+per-Deployment ConfigMap or Secret bundles. Other H2/H4 settings are unchanged.
 The uppercase `NODES` override is not a verified workload cap: the template
 uses `.Nodes`, and the driver has no explicit `--nodes` argument.
 

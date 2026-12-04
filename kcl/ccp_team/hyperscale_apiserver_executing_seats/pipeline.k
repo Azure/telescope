@@ -8,7 +8,7 @@ import lib.steps.k8s
 
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
-LOCATION = "swedencentral"
+LOCATION = "southeastasia"
 
 schema Cl2Config:
     nodeCount: int
