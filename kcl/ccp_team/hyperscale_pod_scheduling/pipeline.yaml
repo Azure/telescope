@@ -13,8 +13,7 @@ stages:
     displayName: Benchmarking
     timeoutInMinutes: 1440
     steps:
-    - bash: |2
-
+    - bash: |
         set -eo pipefail
 
         job_id="$(System.JobId)"
@@ -35,7 +34,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
           az config set defaults.location="southeastasia"
           az account show
@@ -47,7 +45,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |+
           set -exo pipefail
-
           az group create \
             --name "$(RUN_ID)" \
             --location "southeastasia" \
@@ -61,12 +58,10 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az rest \
             --method put \
             --uri "/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/$(RUN_ID)/providers/Microsoft.ContainerService/managedClusters/stg-H2-hyperscale-pod-scheduling-rate?api-version=2026-01-02-preview" \
-            --body "
-          {
+            --body "{
               \"location\": \"southeastasia\",
               \"identity\": { \"type\": \"SystemAssigned\" },
               \"sku\": {
@@ -115,7 +110,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           while true; do
             STATE=$(az aks show \
               --name "stg-H2-hyperscale-pod-scheduling-rate" \
@@ -143,8 +137,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -193,7 +185,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az aks get-credentials \
             --name "stg-H2-hyperscale-pod-scheduling-rate" \
             --resource-group "$(RUN_ID)" \
@@ -207,8 +198,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -259,7 +248,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action create   --node-count 2000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Create KWOK Nodes
@@ -271,7 +259,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action validate   --node-count 2000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Validate KWOK Nodes
@@ -282,20 +269,31 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           set +eo pipefail
+          manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h2.yaml"
+          job_details="$(kubectl create --dry-run=client --validate=false --namespace="clusterloader2" -f "$manifest_path" -o go-template='{{if eq .kind "Job"}}{{if .metadata.name}}{{.metadata.name}}{{end}}{{"\n"}}{{end}}')" || exit 1
+          mapfile -t jobs < <(printf '%s' "$job_details")
+          if [ "${#jobs[@]}" -ne 1 ]; then
+            echo "Expected exactly one CL2 Job in $manifest_path, found ${#jobs[@]}" >&2
+            exit 1
+          fi
+          job_name="${jobs[0]}"
+          if [ -z "$job_name" ]; then
+            echo "CL2 Job must have metadata.name" >&2
+            exit 1
+          fi
           kubectl create namespace "clusterloader2" || true
-          kubectl apply -f $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h2.yaml
+          kubectl apply -f "$manifest_path" || exit 1
           # Wait
           consecutive_errors=0
           while true; do
             # Under consistent API server errors, we would want to exit early instead of waiting for the entire timeout duration.
-            phases="$(kubectl get pods --namespace="clusterloader2" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>/tmp/kubectl_err)"
+            conditions="$(kubectl get job "$job_name" --namespace="clusterloader2" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{"\n"}{end}' 2>&1)"
             kubectl_exit_code=$?
             if [ $kubectl_exit_code -ne 0 ]; then
               consecutive_errors=$((consecutive_errors + 1))
-              echo "kubectl get pods failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
-              cat /tmp/kubectl_err
+              echo "kubectl get job $job_name failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
+              printf '%s\n' "$conditions"
               if [ "$consecutive_errors" -ge "20" ]; then
                 echo "API server unresponsive for $consecutive_errors consecutive polls; aborting."
                 exit 1
@@ -305,29 +303,22 @@ stages:
             fi
             consecutive_errors=0
 
-            total=0
-            terminal=0
+            # FailureTarget precedes termination; only Failed and Complete are terminal.
+            while IFS= read -r condition; do
+              case "$condition" in
+                Failed)
+                  echo "CL2 Job $job_name failed"
+                  kubectl get job "$job_name" --namespace="clusterloader2" -o yaml || echo "Unable to fetch CL2 Job $job_name failure details."
+                  exit 1
+                  ;;
+                Complete)
+                  echo "CL2 Job $job_name completed successfully"
+                  exit 0
+                  ;;
+              esac
+            done <<< "$conditions"
 
-            if [ -n "$phases" ]; then
-              while IFS= read -r phase; do
-                if [ -z "$phase" ]; then
-                  continue
-                fi
-
-                total=$((total + 1))
-                if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then
-                  terminal=$((terminal + 1))
-                fi
-              done <<< "$phases"
-            fi
-
-            if [ "$terminal" -eq "$total" ]; then
-              echo "All cl2 pods reached terminal state (Succeeded or Failed)"
-              kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o wide
-
-              break
-            fi
-
+            kubectl get pods --namespace="clusterloader2" -l "job-name=$job_name" -o wide || echo "Unable to list CL2 pods; retrying on the next poll."
             sleep 30
           done
       displayName: Run cluster loader 2
@@ -338,7 +329,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           for pod in $(kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o jsonpath='{.items[*].metadata.name}'); do
             echo "===== Logs for pod: $pod ====="
             kubectl logs --namespace="clusterloader2" "$pod" || true
@@ -351,7 +341,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           python3 "$(Build.SourcesDirectory)/kcl/lib/steps/azure/resource_group.py" delete \
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
@@ -366,8 +355,7 @@ stages:
     displayName: Benchmarking
     timeoutInMinutes: 1440
     steps:
-    - bash: |2
-
+    - bash: |
         set -eo pipefail
 
         job_id="$(System.JobId)"
@@ -388,7 +376,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
           az config set defaults.location="southeastasia"
           az account show
@@ -400,7 +387,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |+
           set -exo pipefail
-
           az group create \
             --name "$(RUN_ID)" \
             --location "southeastasia" \
@@ -414,12 +400,10 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az rest \
             --method put \
             --uri "/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/$(RUN_ID)/providers/Microsoft.ContainerService/managedClusters/stg-H4-hyperscale-pod-scheduling-rate?api-version=2026-01-02-preview" \
-            --body "
-          {
+            --body "{
               \"location\": \"southeastasia\",
               \"identity\": { \"type\": \"SystemAssigned\" },
               \"sku\": {
@@ -468,7 +452,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           while true; do
             STATE=$(az aks show \
               --name "stg-H4-hyperscale-pod-scheduling-rate" \
@@ -496,8 +479,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -546,7 +527,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az aks get-credentials \
             --name "stg-H4-hyperscale-pod-scheduling-rate" \
             --resource-group "$(RUN_ID)" \
@@ -560,8 +540,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -612,7 +590,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action create   --node-count 4000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Create KWOK Nodes
@@ -624,7 +601,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action validate   --node-count 4000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Validate KWOK Nodes
@@ -635,20 +611,31 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           set +eo pipefail
+          manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h4.yaml"
+          job_details="$(kubectl create --dry-run=client --validate=false --namespace="clusterloader2" -f "$manifest_path" -o go-template='{{if eq .kind "Job"}}{{if .metadata.name}}{{.metadata.name}}{{end}}{{"\n"}}{{end}}')" || exit 1
+          mapfile -t jobs < <(printf '%s' "$job_details")
+          if [ "${#jobs[@]}" -ne 1 ]; then
+            echo "Expected exactly one CL2 Job in $manifest_path, found ${#jobs[@]}" >&2
+            exit 1
+          fi
+          job_name="${jobs[0]}"
+          if [ -z "$job_name" ]; then
+            echo "CL2 Job must have metadata.name" >&2
+            exit 1
+          fi
           kubectl create namespace "clusterloader2" || true
-          kubectl apply -f $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h4.yaml
+          kubectl apply -f "$manifest_path" || exit 1
           # Wait
           consecutive_errors=0
           while true; do
             # Under consistent API server errors, we would want to exit early instead of waiting for the entire timeout duration.
-            phases="$(kubectl get pods --namespace="clusterloader2" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>/tmp/kubectl_err)"
+            conditions="$(kubectl get job "$job_name" --namespace="clusterloader2" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{"\n"}{end}' 2>&1)"
             kubectl_exit_code=$?
             if [ $kubectl_exit_code -ne 0 ]; then
               consecutive_errors=$((consecutive_errors + 1))
-              echo "kubectl get pods failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
-              cat /tmp/kubectl_err
+              echo "kubectl get job $job_name failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
+              printf '%s\n' "$conditions"
               if [ "$consecutive_errors" -ge "20" ]; then
                 echo "API server unresponsive for $consecutive_errors consecutive polls; aborting."
                 exit 1
@@ -658,29 +645,22 @@ stages:
             fi
             consecutive_errors=0
 
-            total=0
-            terminal=0
+            # FailureTarget precedes termination; only Failed and Complete are terminal.
+            while IFS= read -r condition; do
+              case "$condition" in
+                Failed)
+                  echo "CL2 Job $job_name failed"
+                  kubectl get job "$job_name" --namespace="clusterloader2" -o yaml || echo "Unable to fetch CL2 Job $job_name failure details."
+                  exit 1
+                  ;;
+                Complete)
+                  echo "CL2 Job $job_name completed successfully"
+                  exit 0
+                  ;;
+              esac
+            done <<< "$conditions"
 
-            if [ -n "$phases" ]; then
-              while IFS= read -r phase; do
-                if [ -z "$phase" ]; then
-                  continue
-                fi
-
-                total=$((total + 1))
-                if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then
-                  terminal=$((terminal + 1))
-                fi
-              done <<< "$phases"
-            fi
-
-            if [ "$terminal" -eq "$total" ]; then
-              echo "All cl2 pods reached terminal state (Succeeded or Failed)"
-              kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o wide
-
-              break
-            fi
-
+            kubectl get pods --namespace="clusterloader2" -l "job-name=$job_name" -o wide || echo "Unable to list CL2 pods; retrying on the next poll."
             sleep 30
           done
       displayName: Run cluster loader 2
@@ -691,7 +671,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           for pod in $(kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o jsonpath='{.items[*].metadata.name}'); do
             echo "===== Logs for pod: $pod ====="
             kubectl logs --namespace="clusterloader2" "$pod" || true
@@ -704,7 +683,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           python3 "$(Build.SourcesDirectory)/kcl/lib/steps/azure/resource_group.py" delete \
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
@@ -719,8 +697,7 @@ stages:
     displayName: Benchmarking
     timeoutInMinutes: 1440
     steps:
-    - bash: |2
-
+    - bash: |
         set -eo pipefail
 
         job_id="$(System.JobId)"
@@ -741,7 +718,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
           az config set defaults.location="southeastasia"
           az account show
@@ -753,7 +729,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |+
           set -exo pipefail
-
           az group create \
             --name "$(RUN_ID)" \
             --location "southeastasia" \
@@ -767,12 +742,10 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az rest \
             --method put \
             --uri "/subscriptions/b8ceb4e5-f05b-4562-a9f5-14acb1f24219/resourceGroups/$(RUN_ID)/providers/Microsoft.ContainerService/managedClusters/stg-H8-hyperscale-pod-scheduling-rate?api-version=2026-01-02-preview" \
-            --body "
-          {
+            --body "{
               \"location\": \"southeastasia\",
               \"identity\": { \"type\": \"SystemAssigned\" },
               \"sku\": {
@@ -821,7 +794,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           while true; do
             STATE=$(az aks show \
               --name "stg-H8-hyperscale-pod-scheduling-rate" \
@@ -849,8 +821,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -899,7 +869,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           az aks get-credentials \
             --name "stg-H8-hyperscale-pod-scheduling-rate" \
             --resource-group "$(RUN_ID)" \
@@ -913,8 +882,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
-
           create_node_pool() {
             local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
             deadline=$(($(date +%s) + 600))
@@ -965,7 +932,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action create   --node-count 8000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Create KWOK Nodes
@@ -977,7 +943,6 @@ stages:
         inlineScript: |-
           set -exo pipefail
           cd modules/python
-
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action validate   --node-count 8000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500
       displayName: Validate KWOK Nodes
@@ -988,20 +953,31 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           set +eo pipefail
+          manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h8.yaml"
+          job_details="$(kubectl create --dry-run=client --validate=false --namespace="clusterloader2" -f "$manifest_path" -o go-template='{{if eq .kind "Job"}}{{if .metadata.name}}{{.metadata.name}}{{end}}{{"\n"}}{{end}}')" || exit 1
+          mapfile -t jobs < <(printf '%s' "$job_details")
+          if [ "${#jobs[@]}" -ne 1 ]; then
+            echo "Expected exactly one CL2 Job in $manifest_path, found ${#jobs[@]}" >&2
+            exit 1
+          fi
+          job_name="${jobs[0]}"
+          if [ -z "$job_name" ]; then
+            echo "CL2 Job must have metadata.name" >&2
+            exit 1
+          fi
           kubectl create namespace "clusterloader2" || true
-          kubectl apply -f $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/cl2-h8.yaml
+          kubectl apply -f "$manifest_path" || exit 1
           # Wait
           consecutive_errors=0
           while true; do
             # Under consistent API server errors, we would want to exit early instead of waiting for the entire timeout duration.
-            phases="$(kubectl get pods --namespace="clusterloader2" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>/tmp/kubectl_err)"
+            conditions="$(kubectl get job "$job_name" --namespace="clusterloader2" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{"\n"}{end}' 2>&1)"
             kubectl_exit_code=$?
             if [ $kubectl_exit_code -ne 0 ]; then
               consecutive_errors=$((consecutive_errors + 1))
-              echo "kubectl get pods failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
-              cat /tmp/kubectl_err
+              echo "kubectl get job $job_name failed (exit_code=$kubectl_exit_code, consecutive=$consecutive_errors/20):"
+              printf '%s\n' "$conditions"
               if [ "$consecutive_errors" -ge "20" ]; then
                 echo "API server unresponsive for $consecutive_errors consecutive polls; aborting."
                 exit 1
@@ -1011,29 +987,22 @@ stages:
             fi
             consecutive_errors=0
 
-            total=0
-            terminal=0
+            # FailureTarget precedes termination; only Failed and Complete are terminal.
+            while IFS= read -r condition; do
+              case "$condition" in
+                Failed)
+                  echo "CL2 Job $job_name failed"
+                  kubectl get job "$job_name" --namespace="clusterloader2" -o yaml || echo "Unable to fetch CL2 Job $job_name failure details."
+                  exit 1
+                  ;;
+                Complete)
+                  echo "CL2 Job $job_name completed successfully"
+                  exit 0
+                  ;;
+              esac
+            done <<< "$conditions"
 
-            if [ -n "$phases" ]; then
-              while IFS= read -r phase; do
-                if [ -z "$phase" ]; then
-                  continue
-                fi
-
-                total=$((total + 1))
-                if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then
-                  terminal=$((terminal + 1))
-                fi
-              done <<< "$phases"
-            fi
-
-            if [ "$terminal" -eq "$total" ]; then
-              echo "All cl2 pods reached terminal state (Succeeded or Failed)"
-              kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o wide
-
-              break
-            fi
-
+            kubectl get pods --namespace="clusterloader2" -l "job-name=$job_name" -o wide || echo "Unable to list CL2 pods; retrying on the next poll."
             sleep 30
           done
       displayName: Run cluster loader 2
@@ -1044,7 +1013,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           for pod in $(kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o jsonpath='{.items[*].metadata.name}'); do
             echo "===== Logs for pod: $pod ====="
             kubectl logs --namespace="clusterloader2" "$pod" || true
@@ -1057,7 +1025,6 @@ stages:
         scriptLocation: inlineScript
         inlineScript: |
           set -exo pipefail
-
           python3 "$(Build.SourcesDirectory)/kcl/lib/steps/azure/resource_group.py" delete \
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \

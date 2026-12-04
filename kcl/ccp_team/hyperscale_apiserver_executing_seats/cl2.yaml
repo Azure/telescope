@@ -32,7 +32,10 @@ spec:
   # Driver count and memory are rendered from the tier settings in pipeline.k.
   completions: __CL2_DRIVER_COUNT__
   parallelism: __CL2_DRIVER_COUNT__
-  backoffLimit: 0
+  # Fail only the affected index, without retrying or stopping other drivers.
+  # Omit maxFailedIndexes and the global backoffLimit to avoid fail-fast.
+  completionMode: Indexed
+  backoffLimitPerIndex: 0
   template:
     spec:
       containers:
