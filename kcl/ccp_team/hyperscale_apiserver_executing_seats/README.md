@@ -24,8 +24,8 @@ Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,
 Pod, or reconciliation/measurement modules from the initial wave. Each driver
 creates 10,800 Secrets in each of 100 namespaces: 1,080,000 Secrets per driver,
 or 4,320,000 across all four drivers. The Secret count is independent of node
-count. A dedicated global QPS tuning set paces creation at 600 operations/second
-per driver (2,400 combined), with burst 100. This gives a nominal 30-minute
+count. A dedicated global QPS tuning set paces creation at 900 operations/second
+per driver (3,600 combined), with burst 100. This gives a nominal 20-minute
 creation schedule, not a hard runtime limit or a guarantee of successful writes.
 Neither wave's pacing caps HTTP retries.
 
