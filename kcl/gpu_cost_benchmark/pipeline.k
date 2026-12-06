@@ -428,9 +428,7 @@ az aimanager create \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --location "${LOCATION}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --identity-type SystemAssigned \\
-  --cluster-resource-id "$CLUSTER_ID" \\
-  --sku Basic
+  --cluster-id "$CLUSTER_ID"
 
 for i in $(seq 1 60); do
   AIM_STATE=$(az aimanager show \\

@@ -540,9 +540,7 @@ stages:
             --resource-group "aimgr-$(Build.BuildId)" \
             --location "australiaeast" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --identity-type SystemAssigned \
-            --cluster-resource-id "$CLUSTER_ID" \
-            --sku Basic
+            --cluster-id "$CLUSTER_ID"
 
           for i in $(seq 1 60); do
             AIM_STATE=$(az aimanager show \
