@@ -547,7 +547,7 @@ stages:
               --name "aimgr-bench" \
               --resource-group "aimgr-$(Build.BuildId)" \
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-              --query provisioningState -o tsv)
+              --query properties.provisioningState -o tsv)
             echo "AI Manager provisioningState: $AIM_STATE"
             if [ "$AIM_STATE" = "Succeeded" ]; then
               break

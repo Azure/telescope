@@ -435,7 +435,7 @@ for i in $(seq 1 60); do
     --name "${AIMANAGER_NAME}" \\
     --resource-group "${RESOURCE_GROUP_AIM}" \\
     --subscription "${SUBSCRIPTION_ID}" \\
-    --query provisioningState -o tsv)
+    --query properties.provisioningState -o tsv)
   echo "AI Manager provisioningState: $AIM_STATE"
   if [ "$AIM_STATE" = "Succeeded" ]; then
     break
