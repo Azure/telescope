@@ -204,8 +204,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-                self.assertEqual(load_pods, 503460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
+                self.assertEqual(load_pods, 449460)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 18 * 60 + 45)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))

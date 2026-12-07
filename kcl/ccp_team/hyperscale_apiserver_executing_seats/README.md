@@ -10,10 +10,10 @@ indexed Job runs four drivers in `clusterloader2-second`, scheduled 45 minutes
 after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
-The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
-not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
-The eight drivers target 4,027,680 initial load Deployments in total.
+The initial wave explicitly sizes its workload for 18,000 nodes at 25 pods/node,
+not the provisioned 22,000. Each driver targets 449,460 initial load Deployments at
+400 pods/second, with a randomized creation scheduling window of 1,125 seconds.
+The eight drivers target 3,595,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
