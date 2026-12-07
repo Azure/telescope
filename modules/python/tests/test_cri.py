@@ -73,9 +73,9 @@ class TestCRIClusterLoaderFunctions(unittest.TestCase):
         mock_open.assert_called_once_with("/mock/override.yaml", 'w', encoding='utf-8')
         handle = mock_open()
         handle.write.assert_any_call("CL2_DEPLOYMENT_SIZE: 24\n")
-        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_CPU: 79\n")
-        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_MEMORY: 154215\n")
-        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_MEMORY_KI: 157917Ki\n")
+        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_CPU: 66\n")
+        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_MEMORY: 136733\n")
+        handle.write.assert_any_call("CL2_RESOURCE_CONSUME_MEMORY_KI: 140015Ki\n")
         handle.write.assert_any_call("CL2_REPEATS: 1\n")
         handle.write.assert_any_call("CL2_NODE_COUNT: 10\n")
         handle.write.assert_any_call("CL2_NODE_PER_STEP: 2\n")
@@ -249,7 +249,7 @@ class TestCRIClusterLoaderFunctions(unittest.TestCase):
         with patch.object(sys, 'argv', test_args):
             main()
             mock_override.assert_called_once_with(
-                5, 1, 110, 3, "2m", "cpu", True, "10s", "aws", "test registry endpoint", "e2e-test-images/resource-consumer:1.13", "linux", False, False, "20s", False, "/tmp/override.yaml", None
+                5, 1, 110, 3, "2m", "cpu", True, "10s", "aws", "test registry endpoint", "e2e-test-images/resource-consumer:1.13", "linux", False, False, "20s", False, "/tmp/override.yaml", None, 0.85, 0.85
             )
 
     @patch("clusterloader2.cri.cri.override_config_clusterloader2")
@@ -274,7 +274,7 @@ class TestCRIClusterLoaderFunctions(unittest.TestCase):
         with patch.object(sys, 'argv', test_args):
             main()
             mock_override.assert_called_once_with(
-                5, 1, 110, 3, "2m", "cpu", True, "10s", "aws", "test registry endpoint", "e2e-test-images/resource-consumer:1.13", "linux", False, False, "15s", True, "/tmp/override.yaml", None
+                5, 1, 110, 3, "2m", "cpu", True, "10s", "aws", "test registry endpoint", "e2e-test-images/resource-consumer:1.13", "linux", False, False, "15s", True, "/tmp/override.yaml", None, 0.85, 0.85
             )
 
     @patch("clusterloader2.cri.cri.override_config_clusterloader2")
@@ -302,7 +302,7 @@ class TestCRIClusterLoaderFunctions(unittest.TestCase):
         with patch.object(sys, 'argv', test_args):
             main()
             mock_override.assert_called_once_with(
-                1000, 1000, 7, 1, "60m", "memory", False, "10m", "aks", "acrperftestaue.azurecr-test.io", "e2e-test-images/resource-consumer:1.13", "linux", False, True, "30s", True, "/tmp/override.yaml", "1000Mi"
+                1000, 1000, 7, 1, "60m", "memory", False, "10m", "aks", "acrperftestaue.azurecr-test.io", "e2e-test-images/resource-consumer:1.13", "linux", False, True, "30s", True, "/tmp/override.yaml", "1000Mi", 0.85, 0.85
             )
 
     @patch("clusterloader2.cri.cri.execute_clusterloader2")
