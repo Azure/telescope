@@ -197,6 +197,7 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
+                self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
                 self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 400)
@@ -227,6 +228,10 @@ class TestStaggeredCl2(unittest.TestCase):
         self.assertNotIn("maxFailedIndexes", job["spec"])
         pod = job["spec"]["template"]["spec"]
         container = pod["containers"][0]
+        self.assertEqual(
+            [arg for arg in container["args"] if arg.startswith("--enable-exec-service=")],
+            ["--enable-exec-service=false"],
+        )
         config_path = next(arg.split("=", 1)[1] for arg in container["args"] if arg.startswith("--testconfig="))
         self.assertFalse(any(arg.startswith("--testoverrides=") for arg in container["args"]))
         mounts = {

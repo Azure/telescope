@@ -29,6 +29,12 @@ per driver (3,000 combined), with burst 100. This gives a nominal 24-minute
 creation schedule, not a hard runtime limit or a guarantee of successful writes.
 Neither wave's pacing caps HTTP retries.
 
+The Secret-only Job sets `--enable-exec-service=false`; its creation-only phase
+does not need CL2's exec service. The default exec service creates and deletes
+the shared `cluster-loader` namespace, which can cause collisions and stuck
+namespace termination across drivers. The Deployment wave's exec service
+configuration is unchanged.
+
 The Secret creation step is named so CL2 logs/reports its execution time.
 Seats, Secret CREATE response rates, and Secret-shard storage usage should be
 measured over this phase. There is no Secret deletion phase or automatic workload
