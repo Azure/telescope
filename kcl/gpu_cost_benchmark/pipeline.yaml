@@ -602,13 +602,24 @@ stages:
           kubectl create namespace "vllm-benchmark" --dry-run=client -o yaml | kubectl apply -f -
 
           DEPLOY_START_SECONDS=$(date +%s)
+          AIMANAGER_MODEL_RESOURCE_ID=$(az aimanager model list \
+            --location "australiaeast" \
+            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --query "[?properties.modelId=='Qwen/Qwen3.5-9B'] | [0].id" -o tsv)
+
+          if [ -z "$AIMANAGER_MODEL_RESOURCE_ID" ]; then
+            echo "Failed to resolve AI Manager catalog model resource ID for modelId=Qwen/Qwen3.5-9B in australiaeast."
+            az aimanager model list --location "australiaeast" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --query "[].properties.modelId" -o tsv | head -n 50 || true
+            exit 1
+          fi
+
           az aimanager namespace modeldeployment create \
             --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
             --aimanager "aimgr-bench" \
             --namespace "bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --model-resource-id "/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/providers/Microsoft.MachineLearningServices/locations/australiaeast/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4" \
+            --model-resource-id "$AIMANAGER_MODEL_RESOURCE_ID" \
             --vm-size "Standard_NC40ads_H100_v5" \
             --replicas 1
 
@@ -762,7 +773,7 @@ stages:
             --hourly-cost "6.98" \
             --location "australiaeast" \
             --cluster "aimgr-bench" \
-            --model "Qwen/Qwen3.5-9B-Instruct" \
+            --model "Qwen/Qwen3.5-9B" \
             --gpu-vm-size "Standard_NC40ads_H100_v5" \
             --target-duration-seconds 60 \
             --timestamp "$TIMESTAMP" \

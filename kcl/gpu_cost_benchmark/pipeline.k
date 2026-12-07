@@ -16,8 +16,7 @@ CLUSTER_AIM = "ai-aimanager-bench"
 AIMANAGER_NAME = "aimgr-bench"
 AIMANAGER_NAMESPACE = "bench"
 AIMANAGER_DEPLOYMENT = "qwen35-9b"
-AIMANAGER_MODEL_RESOURCE_NAME = "Qwen/Qwen3.5-9B-Instruct"
-AIMANAGER_MODEL_RESOURCE_ID = "/subscriptions/${SUBSCRIPTION_ID}/providers/Microsoft.MachineLearningServices/locations/${LOCATION}/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4"
+AIMANAGER_MODEL_ID = "Qwen/Qwen3.5-9B"
 
 NAMESPACE = "vllm-benchmark"
 
@@ -472,13 +471,24 @@ kubelogin convert-kubeconfig -l azurecli
 kubectl create namespace "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
 
 DEPLOY_START_SECONDS=$(date +%s)
+AIMANAGER_MODEL_RESOURCE_ID=$(az aimanager model list \\
+  --location "${LOCATION}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --query "[?properties.modelId=='${AIMANAGER_MODEL_ID}'] | [0].id" -o tsv)
+
+if [ -z "$AIMANAGER_MODEL_RESOURCE_ID" ]; then
+  echo "Failed to resolve AI Manager catalog model resource ID for modelId=${AIMANAGER_MODEL_ID} in ${LOCATION}."
+  az aimanager model list --location "${LOCATION}" --subscription "${SUBSCRIPTION_ID}" --query "[].properties.modelId" -o tsv | head -n 50 || true
+  exit 1
+fi
+
 az aimanager namespace modeldeployment create \\
   --name "${AIMANAGER_DEPLOYMENT}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --aimanager "${AIMANAGER_NAME}" \\
   --namespace "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --model-resource-id "${AIMANAGER_MODEL_RESOURCE_ID}" \\
+  --model-resource-id "$AIMANAGER_MODEL_RESOURCE_ID" \\
   --vm-size "${GPU_VM_SIZE}" \\
   --replicas 1
 
@@ -632,7 +642,7 @@ python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \\
   --hourly-cost "${GPU_NODE_HOURLY_COST_USD}" \\
   --location "${LOCATION}" \\
   --cluster "${AIMANAGER_NAME}" \\
-  --model "${AIMANAGER_MODEL_RESOURCE_NAME}" \\
+  --model "${AIMANAGER_MODEL_ID}" \\
   --gpu-vm-size "${GPU_VM_SIZE}" \\
   --target-duration-seconds ${TARGET_DURATION_SECONDS} \\
   --timestamp "$TIMESTAMP" \\
