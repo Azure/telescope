@@ -1164,7 +1164,8 @@ stages:
           set -exo pipefail
           bash "$(Build.SourcesDirectory)/kcl/node_startup_latency/install-cilium-byocni.sh" \
             v1.9.2 \
-            v1.19.10-261107
+            v1.19.10-261107 \
+            "mcr.microsoft.com/azurelinux/busybox:1.36"
       displayName: Install Cilium
     - task: AzureCLI@2
       inputs:

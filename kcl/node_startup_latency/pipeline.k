@@ -328,7 +328,8 @@ output = ap.Pipeline {
                 """
 bash "$(Build.SourcesDirectory)/kcl/node_startup_latency/install-cilium-byocni.sh" \\
   v1.9.2 \\
-  v1.19.10-261107
+  v1.19.10-261107 \\
+  "${const.BUSYBOX_IMAGE}"
 """)),
     ]
 }
