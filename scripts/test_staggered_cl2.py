@@ -135,7 +135,7 @@ class TestStaggeredCl2(unittest.TestCase):
             )
             return result, json.loads(state_path.read_text())["events"]
 
-    def test_second_wave_launches_ten_minutes_after_start_for_either_first_outcome(self):
+    def test_second_wave_launches_forty_five_minutes_after_start_for_either_first_outcome(self):
         for condition, expected_status in (("Complete", 0), ("Failed", 1)):
             with self.subTest(first=condition):
                 result, events = self.run_jobs(first=condition)
@@ -143,7 +143,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 launches = [event for event in events if event[0] == "apply"]
                 self.assertEqual(launches, [
                     ["apply", "clusterloader2", 140],
-                    ["apply", "clusterloader2-second", 700],
+                    ["apply", "clusterloader2-second", 2800],
                 ])
                 self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
 
@@ -203,8 +203,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-                self.assertEqual(load_pods, 629460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 26 * 60 + 15)
+                self.assertEqual(load_pods, 503460)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))

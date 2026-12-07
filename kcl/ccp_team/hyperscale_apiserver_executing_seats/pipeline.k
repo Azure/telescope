@@ -41,7 +41,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "32Gi"
         qps = 350
         burst = 100
-        podsPerNode = 35
+        podsPerNode = 28
         workloadNodes = 18000
     }
 }
@@ -213,7 +213,7 @@ render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-r
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
                 delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
-                delaySeconds = 600 if size == "H8" else 0),
+                delaySeconds = 2700 if size == "H8" else 0),
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
