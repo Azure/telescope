@@ -502,19 +502,29 @@ az aimanager namespace modeldeployment wait \\
   --interval 30 \\
   --timeout 7200
 
-READY_REPLICAS=$(az aimanager namespace modeldeployment show \\
+CURRENT_REPLICAS=$(az aimanager namespace modeldeployment show \\
   --name "${AIMANAGER_DEPLOYMENT}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --aimanager "${AIMANAGER_NAME}" \\
   --namespace "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --query properties.currentState.readyReplicas -o tsv)
-if [ -z "$READY_REPLICAS" ]; then
-  READY_REPLICAS=0
+  --query properties.status.currentReplicas -o tsv)
+DESIRED_REPLICAS=$(az aimanager namespace modeldeployment show \\
+  --name "${AIMANAGER_DEPLOYMENT}" \\
+  --resource-group "${RESOURCE_GROUP_AIM}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --namespace "${AIMANAGER_NAMESPACE}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --query properties.status.desiredReplicas -o tsv)
+if [ -z "$CURRENT_REPLICAS" ]; then
+  CURRENT_REPLICAS=0
+fi
+if [ -z "$DESIRED_REPLICAS" ]; then
+  DESIRED_REPLICAS=0
 fi
 
-if [ "$READY_REPLICAS" -lt 1 ]; then
-  echo "AI Manager model deployment did not become ready (readyReplicas=$READY_REPLICAS)."
+if [ "$CURRENT_REPLICAS" -lt 1 ] || [ "$DESIRED_REPLICAS" -lt 1 ]; then
+  echo "AI Manager model deployment did not become ready (currentReplicas=$CURRENT_REPLICAS desiredReplicas=$DESIRED_REPLICAS)."
   az aimanager namespace modeldeployment show \\
     --name "${AIMANAGER_DEPLOYMENT}" \\
     --resource-group "${RESOURCE_GROUP_AIM}" \\
