@@ -6,8 +6,8 @@ parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The initial indexed CL2 Job runs eight drivers in `clusterloader2`. A second
-indexed Job runs four drivers in `clusterloader2-second`, with no configured
-delay after the first Job's Kubernetes `status.startTime` is available. Both waves use the same
+indexed Job runs four drivers in `clusterloader2-second`, scheduled 10 minutes
+after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
 The initial wave explicitly sizes its workload for 18,000 nodes at 35 pods/node,
@@ -24,8 +24,8 @@ Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,
 Pod, or reconciliation/measurement modules from the initial wave. Each driver
 creates 10,800 Secrets in each of 100 namespaces: 1,080,000 Secrets per driver,
 or 4,320,000 across all four drivers. The Secret count is independent of node
-count. A dedicated global QPS tuning set paces creation at 1,200 operations/second
-per driver (4,800 combined), with burst 100. This gives a nominal 15-minute
+count. A dedicated global QPS tuning set paces creation at 750 operations/second
+per driver (3,000 combined), with burst 100. This gives a nominal 24-minute
 creation schedule, not a hard runtime limit or a guarantee of successful writes.
 Neither wave's pacing caps HTTP retries.
 

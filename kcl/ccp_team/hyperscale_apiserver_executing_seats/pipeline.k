@@ -206,13 +206,14 @@ render_manifest() {
 
 render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
 """ + ("""
-render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 1200
+render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 750
 """ if size == "H8" else "")
             },
             k8s.RunClusterLoader2(
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
-                delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else ""),
+                delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
+                delaySeconds = 600 if size == "H8" else 0),
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
