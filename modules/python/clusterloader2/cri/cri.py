@@ -12,14 +12,21 @@ from utils.common import str2bool
 setup_logging()
 logger = get_logger(__name__)
 
-MEMORY_SCALE_FACTOR = 0.95 # 95% of the total allocatable memory to account for error margin
+CPU_TARGET_UTILIZATION = 0.85
+MEMORY_TARGET_UTILIZATION = 0.85
 
 # TODO: Refactor to use a config dataclass to reduce number of arguments
 # Reference: modules/python/clusterloader2/job_controller/job_controller.py
 def override_config_clusterloader2(
     node_count, node_per_step, max_pods, repeats, operation_timeout,
     load_type, scale_enabled, pod_startup_latency_threshold, provider,
-    registry_endpoint, test_image, os_type, scrape_kubelets, scrape_containerd, containerd_scrape_interval, host_network, override_file, memory_request_override=None):
+    registry_endpoint, test_image, os_type, scrape_kubelets, scrape_containerd, containerd_scrape_interval, host_network, override_file, memory_request_override=None,
+    cpu_target_utilization=CPU_TARGET_UTILIZATION, memory_target_utilization=MEMORY_TARGET_UTILIZATION):
+    if not 0 < cpu_target_utilization <= 1:
+        raise ValueError("cpu_target_utilization must be in the range (0, 1]")
+    if not 0 < memory_target_utilization <= 1:
+        raise ValueError("memory_target_utilization must be in the range (0, 1]")
+
     client = KubernetesClient(os.path.expanduser("~/.kube/config"))
     nodes = client.get_nodes(label_selector="cri-resource-consume=true")
     if len(nodes) == 0:
@@ -45,14 +52,18 @@ def override_config_clusterloader2(
     allocated_cpu, allocated_memory = client.get_daemonsets_pods_allocated_resources("kube-system", node.metadata.name)
     logger.info(f"Node {node.metadata.name} has allocated cpu of {allocated_cpu} and allocated memory of {allocated_memory}")
 
-    cpu_value -= allocated_cpu
-    memory_value -= allocated_memory
+    target_allocatable_cpu = max(
+        0, int(cpu_value * cpu_target_utilization) - allocated_cpu
+    )
+    target_allocatable_memory = max(
+        0, int(memory_value * memory_target_utilization) - allocated_memory
+    )
 
     # Calculate request cpu and memory for each pod
     daemonset_count = client.get_daemonsets_pods_count("kube-system", node.metadata.name)
     logger.info(f"Node {node.metadata.name} has {daemonset_count} daemonset pods")
     pod_count = max_pods - daemonset_count
-    cpu_request = cpu_value // pod_count
+    cpu_request = max(1, target_allocatable_cpu // pod_count)
 
     # Use override if provided, otherwise calculate
     if memory_request_override:
@@ -69,7 +80,7 @@ def override_config_clusterloader2(
         memory_request = memory_request_in_m if os_type == "windows" else memory_request_in_k
         logger.info(f"Using memory request override: {memory_request_override}")
     else:
-        memory_request_in_ki = math.ceil(memory_value * MEMORY_SCALE_FACTOR // pod_count)
+        memory_request_in_ki = max(1, math.ceil(target_allocatable_memory / pod_count))
         memory_request_in_k = int(memory_request_in_ki // 1.024)
         memory_request_in_m = int(memory_request_in_k // 1000)
         memory_request = (
@@ -79,6 +90,10 @@ def override_config_clusterloader2(
     logger.info(
         f"CPU request for each pod: {cpu_request}m, memory request for each pod: {memory_request}, "
         f"total pod per node: {pod_count}, os_type: {os_type}"
+    )
+    logger.info(
+        f"Target utilization: cpu={cpu_target_utilization}, memory={memory_target_utilization}, "
+        f"target allocatable cpu={target_allocatable_cpu}m, target allocatable memory={target_allocatable_memory}Ki"
     )
 
     # Calculate the number of steps to scale up
@@ -330,6 +345,18 @@ def main():
         default=None,
         help="Override memory request per pod (e.g., 100Mi, 1Gi, 500Ki)"
     )
+    parser_override.add_argument(
+        "--cpu_target_utilization",
+        type=float,
+        default=CPU_TARGET_UTILIZATION,
+        help="Target allocatable CPU utilization ratio for generated workload requests",
+    )
+    parser_override.add_argument(
+        "--memory_target_utilization",
+        type=float,
+        default=MEMORY_TARGET_UTILIZATION,
+        help="Target allocatable memory utilization ratio for generated workload requests",
+    )
 
     # Sub-command for execute_clusterloader2
     parser_execute = subparsers.add_parser(
@@ -430,6 +457,8 @@ def main():
             args.host_network,
             args.cl2_override_file,
             args.memory_request_override,
+            args.cpu_target_utilization,
+            args.memory_target_utilization,
         )
     elif args.command == "execute":
         execute_clusterloader2(
