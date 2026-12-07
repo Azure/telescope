@@ -9,8 +9,8 @@ import lib.util.asi_dashboard
 
 # Pipeline variable, set where the pipeline is registered so the subscription isn't in
 # the repo. It must have no Defender sensor and no policy that modifies default AKS
-# clusters, so nodes match a default customer cluster, and SERVICE_CONNECTION needs
-# Contributor on it.
+# clusters, so nodes match a default customer cluster. The default service connection
+# needs Contributor on it.
 SUBSCRIPTION_ID = "$(TELESCOPE_SUBSCRIPTION_ID)"
 RESOURCE_GROUP = "$(RUN_ID)"
 # australiaeast matches Telescope's AKS Automatic runs. v1 used eastus2euap and
@@ -239,8 +239,8 @@ cat "${RESULT_FILE}"
 """
                 },
                 # Telescope's shared results storage, ingested into Kusto by the Telescope
-                # team. UploadResult uses storage account keys, so SERVICE_CONNECTION's
-                # identity needs permission to list keys on that account. The default
+                # team. UploadResult uses storage account keys, so the default service
+                # connection's identity needs permission to list keys on that account. The default
                 # condition (succeeded()) is also true for SucceededWithIssues, so a stage
                 # with dropped iterations still uploads its valid ones; a stage with none
                 # fails earlier and uploads nothing.
