@@ -456,7 +456,7 @@ fi
 az aimanager namespace create \\
   --name "${AIMANAGER_NAMESPACE}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
-  --aimanager-name "${AIMANAGER_NAME}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
   --subscription "${SUBSCRIPTION_ID}"
 """
 
@@ -475,60 +475,41 @@ DEPLOY_START_SECONDS=$(date +%s)
 az aimanager namespace modeldeployment create \\
   --name "${AIMANAGER_DEPLOYMENT}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
-  --aimanager-name "${AIMANAGER_NAME}" \\
-  --namespace-name "${AIMANAGER_NAMESPACE}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --namespace "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --target-port 8000 \\
-  --model-resource-name "${AIMANAGER_MODEL_RESOURCE_NAME}" \\
   --model-resource-id "${AIMANAGER_MODEL_RESOURCE_ID}" \\
-  --engine-name vllm \\
-  --engine-version 0.10.2
+  --vm-size "${GPU_VM_SIZE}" \\
+  --replicas 1
 
-DEPLOY_READY=false
-for i in $(seq 1 100); do
-  DEPLOY_STATE=$(az aimanager namespace modeldeployment show \\
-    --name "${AIMANAGER_DEPLOYMENT}" \\
-    --resource-group "${RESOURCE_GROUP_AIM}" \\
-    --aimanager-name "${AIMANAGER_NAME}" \\
-    --namespace-name "${AIMANAGER_NAMESPACE}" \\
-    --subscription "${SUBSCRIPTION_ID}" \\
-    --query provisioningState -o tsv)
-  READY_REPLICAS=$(az aimanager namespace modeldeployment show \\
-    --name "${AIMANAGER_DEPLOYMENT}" \\
-    --resource-group "${RESOURCE_GROUP_AIM}" \\
-    --aimanager-name "${AIMANAGER_NAME}" \\
-    --namespace-name "${AIMANAGER_NAMESPACE}" \\
-    --subscription "${SUBSCRIPTION_ID}" \\
-    --query properties.currentState.readyReplicas -o tsv)
+az aimanager namespace modeldeployment wait \\
+  --name "${AIMANAGER_DEPLOYMENT}" \\
+  --resource-group "${RESOURCE_GROUP_AIM}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --namespace "${AIMANAGER_NAMESPACE}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --created \\
+  --interval 30 \\
+  --timeout 7200
 
-  echo "AI Manager deployment state=$DEPLOY_STATE readyReplicas=$READY_REPLICAS"
-  if [ -z "$READY_REPLICAS" ]; then
-    READY_REPLICAS=0
-  fi
-  if [ "$DEPLOY_STATE" = "Succeeded" ] && [ "$READY_REPLICAS" -ge 1 ]; then
-    DEPLOY_READY=true
-    break
-  fi
-  if [ "$DEPLOY_STATE" = "Failed" ]; then
-    az aimanager namespace modeldeployment show \\
-      --name "${AIMANAGER_DEPLOYMENT}" \\
-      --resource-group "${RESOURCE_GROUP_AIM}" \\
-      --aimanager-name "${AIMANAGER_NAME}" \\
-      --namespace-name "${AIMANAGER_NAMESPACE}" \\
-      --subscription "${SUBSCRIPTION_ID}" -o json
-    kubectl get inferenceset -A || true
-    exit 1
-  fi
-  sleep 30
-done
+READY_REPLICAS=$(az aimanager namespace modeldeployment show \\
+  --name "${AIMANAGER_DEPLOYMENT}" \\
+  --resource-group "${RESOURCE_GROUP_AIM}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --namespace "${AIMANAGER_NAMESPACE}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --query properties.currentState.readyReplicas -o tsv)
+if [ -z "$READY_REPLICAS" ]; then
+  READY_REPLICAS=0
+fi
 
-if [ "$DEPLOY_READY" != "true" ]; then
-  echo "AI Manager model deployment did not become ready in time."
+if [ "$READY_REPLICAS" -lt 1 ]; then
+  echo "AI Manager model deployment did not become ready (readyReplicas=$READY_REPLICAS)."
   az aimanager namespace modeldeployment show \\
     --name "${AIMANAGER_DEPLOYMENT}" \\
     --resource-group "${RESOURCE_GROUP_AIM}" \\
-    --aimanager-name "${AIMANAGER_NAME}" \\
-    --namespace-name "${AIMANAGER_NAMESPACE}" \\
+    --aimanager "${AIMANAGER_NAME}" \\
+    --namespace "${AIMANAGER_NAMESPACE}" \\
     --subscription "${SUBSCRIPTION_ID}" -o json
   kubectl get inferenceset -A || true
   exit 1
@@ -539,19 +520,17 @@ GPU_READY_SECONDS=0
 VLLM_READY_SECONDS=$AIMANAGER_READY_SECONDS
 MODEL_LOAD_SECONDS=""
 
-AIMANAGER_ENDPOINT=$(az aimanager namespace modeldeployment show \\
-  --name "${AIMANAGER_DEPLOYMENT}" \\
+AIMANAGER_ENDPOINT=$(az aimanager namespace list-accesskeys \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
-  --aimanager-name "${AIMANAGER_NAME}" \\
-  --namespace-name "${AIMANAGER_NAMESPACE}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --name "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --query properties.endpoint -o tsv)
+  --query endpoint -o tsv)
 
-AIMANAGER_API_KEY=$(az aimanager namespace modeldeployment list-accesskeys \\
-  --name "${AIMANAGER_DEPLOYMENT}" \\
+AIMANAGER_API_KEY=$(az aimanager namespace list-accesskeys \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
-  --aimanager-name "${AIMANAGER_NAME}" \\
-  --namespace-name "${AIMANAGER_NAMESPACE}" \\
+  --aimanager "${AIMANAGER_NAME}" \\
+  --name "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
   --query primaryKey -o tsv)
 

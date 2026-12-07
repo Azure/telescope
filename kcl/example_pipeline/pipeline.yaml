@@ -568,7 +568,7 @@ stages:
           az aimanager namespace create \
             --name "bench" \
             --resource-group "aimgr-$(Build.BuildId)" \
-            --aimanager-name "aimgr-bench" \
+            --aimanager "aimgr-bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133"
       displayName: Create standard AKS cluster and attach AI Manager
     - task: AzureCLI@2
@@ -605,60 +605,41 @@ stages:
           az aimanager namespace modeldeployment create \
             --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
-            --aimanager-name "aimgr-bench" \
-            --namespace-name "bench" \
+            --aimanager "aimgr-bench" \
+            --namespace "bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --target-port 8000 \
-            --model-resource-name "Qwen/Qwen3.5-9B-Instruct" \
             --model-resource-id "/subscriptions/f6e2f77f-9959-42ad-87f0-c30a6abc0133/providers/Microsoft.MachineLearningServices/locations/australiaeast/publishers/Qwen/models/Qwen3.5-9B-Instruct/versions/4" \
-            --engine-name vllm \
-            --engine-version 0.10.2
+            --vm-size "Standard_NC40ads_H100_v5" \
+            --replicas 1
 
-          DEPLOY_READY=false
-          for i in $(seq 1 100); do
-            DEPLOY_STATE=$(az aimanager namespace modeldeployment show \
-              --name "qwen35-9b" \
-              --resource-group "aimgr-$(Build.BuildId)" \
-              --aimanager-name "aimgr-bench" \
-              --namespace-name "bench" \
-              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-              --query provisioningState -o tsv)
-            READY_REPLICAS=$(az aimanager namespace modeldeployment show \
-              --name "qwen35-9b" \
-              --resource-group "aimgr-$(Build.BuildId)" \
-              --aimanager-name "aimgr-bench" \
-              --namespace-name "bench" \
-              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-              --query properties.currentState.readyReplicas -o tsv)
+          az aimanager namespace modeldeployment wait \
+            --name "qwen35-9b" \
+            --resource-group "aimgr-$(Build.BuildId)" \
+            --aimanager "aimgr-bench" \
+            --namespace "bench" \
+            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --created \
+            --interval 30 \
+            --timeout 7200
 
-            echo "AI Manager deployment state=$DEPLOY_STATE readyReplicas=$READY_REPLICAS"
-            if [ -z "$READY_REPLICAS" ]; then
-              READY_REPLICAS=0
-            fi
-            if [ "$DEPLOY_STATE" = "Succeeded" ] && [ "$READY_REPLICAS" -ge 1 ]; then
-              DEPLOY_READY=true
-              break
-            fi
-            if [ "$DEPLOY_STATE" = "Failed" ]; then
-              az aimanager namespace modeldeployment show \
-                --name "qwen35-9b" \
-                --resource-group "aimgr-$(Build.BuildId)" \
-                --aimanager-name "aimgr-bench" \
-                --namespace-name "bench" \
-                --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
-              kubectl get inferenceset -A || true
-              exit 1
-            fi
-            sleep 30
-          done
+          READY_REPLICAS=$(az aimanager namespace modeldeployment show \
+            --name "qwen35-9b" \
+            --resource-group "aimgr-$(Build.BuildId)" \
+            --aimanager "aimgr-bench" \
+            --namespace "bench" \
+            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --query properties.currentState.readyReplicas -o tsv)
+          if [ -z "$READY_REPLICAS" ]; then
+            READY_REPLICAS=0
+          fi
 
-          if [ "$DEPLOY_READY" != "true" ]; then
-            echo "AI Manager model deployment did not become ready in time."
+          if [ "$READY_REPLICAS" -lt 1 ]; then
+            echo "AI Manager model deployment did not become ready (readyReplicas=$READY_REPLICAS)."
             az aimanager namespace modeldeployment show \
               --name "qwen35-9b" \
               --resource-group "aimgr-$(Build.BuildId)" \
-              --aimanager-name "aimgr-bench" \
-              --namespace-name "bench" \
+              --aimanager "aimgr-bench" \
+              --namespace "bench" \
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
             kubectl get inferenceset -A || true
             exit 1
@@ -669,19 +650,17 @@ stages:
           VLLM_READY_SECONDS=$AIMANAGER_READY_SECONDS
           MODEL_LOAD_SECONDS=""
 
-          AIMANAGER_ENDPOINT=$(az aimanager namespace modeldeployment show \
-            --name "qwen35-9b" \
+          AIMANAGER_ENDPOINT=$(az aimanager namespace list-accesskeys \
             --resource-group "aimgr-$(Build.BuildId)" \
-            --aimanager-name "aimgr-bench" \
-            --namespace-name "bench" \
+            --aimanager "aimgr-bench" \
+            --name "bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --query properties.endpoint -o tsv)
+            --query endpoint -o tsv)
 
-          AIMANAGER_API_KEY=$(az aimanager namespace modeldeployment list-accesskeys \
-            --name "qwen35-9b" \
+          AIMANAGER_API_KEY=$(az aimanager namespace list-accesskeys \
             --resource-group "aimgr-$(Build.BuildId)" \
-            --aimanager-name "aimgr-bench" \
-            --namespace-name "bench" \
+            --aimanager "aimgr-bench" \
+            --name "bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
             --query primaryKey -o tsv)
 
