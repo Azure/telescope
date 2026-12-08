@@ -5,7 +5,6 @@ import lib.const
 import lib.steps.azure
 import lib.steps.common
 import lib.steps.k8s
-import lib.steps.kperf
 
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
@@ -43,7 +42,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "32Gi"
         qps = 350
         burst = 100
-        podsPerNode = 28
+        podsPerNode = 30
         workloadNodes = 18000
     }
 }
@@ -147,6 +146,18 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                 RESOURCE_GROUP,
                 SUBSCRIPTION_ID,
                 cl2Pool),
+            if size == "H8":
+                azure.CreateNodePool(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    cluster,
+                    RESOURCE_GROUP,
+                    SUBSCRIPTION_ID,
+                    azure.NodePool {
+                        name = "kperfpool"
+                        sku = "Standard_D8ds_v4"
+                        count = 1
+                        taintPrefix = "kperf"
+                    }),
             azure.CreateNodePool(
                 const.DEFAULT_SERVICE_CONNECTION,
                 cluster,
@@ -173,14 +184,17 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                         "node-pods": "300"
                 }),
             if size == "H8":
-                kperf.InstallRunkperf(KPERF_IMAGE),
                 azure.AzCli(
                     const.DEFAULT_SERVICE_CONNECTION,
-                    "Prepare kperf Secret namespace",
+                    "Prepare kperf Secret service account and configuration",
                     """
 set -euo pipefail
-kubectl create namespace kperf-secrets --dry-run=client -o yaml | kubectl apply -f -
 mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+kubectl apply -f "$(Pipeline.Workspace)/s/${cl2Directory}/kperf-rbac.yaml"
+kubectl create configmap kperf-secrets \\
+  --namespace=kperf-secrets \\
+  --from-file="$(Pipeline.Workspace)/s/${cl2Directory}/kperf-secrets.yaml" \\
+  --dry-run=client -o yaml | kubectl apply -f -
 """),
             steps.Bash {
                 displayName = "Render CL2 manifest"
@@ -216,21 +230,31 @@ render_manifest() {
 }
 
 render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
-"""
+""" + ("""
+sed \\
+  -e 's|__KPERF_IMAGE__|${KPERF_IMAGE}|g' \\
+  -e 's/__BUILD_ID__/$(Build.BuildId)/g' \\
+  kperf-job.yaml > kperf-rendered.yaml
+""" if size == "H8" else "")
             },
             k8s.RunClusterLoader2(
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
-                concurrentCommand = """
-echo "Starting kperf Secret ingestion at $(date -u +%FT%TZ)"
-kperf runner run \\
-  --kubeconfig "$HOME/.kube/config" \\
-  --config "$(Pipeline.Workspace)/s/${cl2Directory}/kperf-secrets.yaml" \\
-  --max-retries 0 \\
-  --user-agent "telescope-kperf-secrets/$(Build.BuildId)" \\
-  --result "$(Build.ArtifactStagingDirectory)/kperf-secrets/result.json"
-echo "Finished kperf Secret ingestion at $(date -u +%FT%TZ)"
-""" if size == "H8" else ""),
+                delayedManifest = "${cl2Directory}/kperf-rendered.yaml" if size == "H8" else ""),
+            if size == "H8":
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Collect kperf Job logs and status",
+                    """
+set -euo pipefail
+mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+kubectl get job kperf-secrets --namespace=kperf-secrets -o json \\
+  > "$(Build.ArtifactStagingDirectory)/kperf-secrets/job.json"
+kubectl logs job/kperf-secrets --namespace=kperf-secrets --container=kperf \\
+  > "$(Build.ArtifactStagingDirectory)/kperf-secrets/runner.log"
+cat "$(Build.ArtifactStagingDirectory)/kperf-secrets/runner.log"
+""",
+                    condition = "always()"),
             if size == "H8":
                 steps.Task {
                     task = "PublishPipelineArtifact@1"

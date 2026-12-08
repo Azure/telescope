@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kperf-secrets
+  namespace: kperf-secrets
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3900
+  template:
+    spec:
+      serviceAccountName: kperf-secrets
+      restartPolicy: Never
+      nodeSelector:
+        agentpool: kperfpool
+      tolerations:
+      - key: kperf
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: kperf
+        image: __KPERF_IMAGE__
+        resources:
+          requests:
+            cpu: "6"
+            memory: 24Gi
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          set -eu
+          echo "Starting kperf at $(date -u +%FT%TZ)"
+          /kperf runner run \
+            --kubeconfig="" \
+            --config /config/kperf-secrets.yaml \
+            --max-retries 0 \
+            --user-agent "telescope-kperf-secrets/${BUILD_ID}" \
+            --result /tmp/result.json
+          cat /tmp/result.json
+          echo "Finished kperf at $(date -u +%FT%TZ)"
+        env:
+        - name: BUILD_ID
+          value: "__BUILD_ID__"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: kperf-secrets

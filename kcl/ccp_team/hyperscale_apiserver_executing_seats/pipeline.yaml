@@ -946,6 +946,54 @@ stages:
             --cluster-name "stg-H8-hyperscale-apiserver-seats" \
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+            --name "kperfpool" \
+            --node-count 1 \
+            --node-vm-size "Standard_D8ds_v4" \
+            --mode User \
+            --node-taints kperf=true:NoSchedule
+      displayName: Create node pool kperfpool
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          create_node_pool() {
+            local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
+            deadline=$(($(date +%s) + 600))
+            while :; do
+              attempt=$((attempt + 1))
+              if output=$(az aks nodepool add "$@" 2>&1); then
+                rc=0
+              else
+                rc=$?
+              fi
+              echo "$output"
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if echo "$output" | grep -qiE "OperationNotAllowed"; then
+                now=$(date +%s)
+                if [ "$now" -ge "$deadline" ]; then
+                  echo "Retriable error persisted past 600s retry window ($attempt attempts); giving up."
+                  return "$rc"
+                fi
+                remaining_retry_seconds=$((deadline - now))
+                echo "Attempt $attempt matched retriable pattern; retrying in $sleep_between seconds ($remaining_retry_seconds seconds remain in retry window)."
+                sleep "$sleep_between"
+              else
+                echo "Non-retriable error (rc=$rc); giving up after attempt $attempt."
+                return "$rc"
+              fi
+            done
+          }
+
+
+          create_node_pool \
+            --cluster-name "stg-H8-hyperscale-apiserver-seats" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
             --name "kwokpool" \
             --node-count 74 \
             --node-vm-size "Standard_D8_v3" \
@@ -976,20 +1024,6 @@ stages:
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action validate   --node-count 22000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 60 --validate-success-threshold 0.9 --log-level WARNING --node-create-workers 8 --node-create-qps 20 --pod-play-stage-parallelism 150 --node-pods 300
       displayName: Validate KWOK Nodes
-    - script: |
-        set -euo pipefail
-        set -x
-
-        temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
-        docker rmi ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 2>/dev/null || true
-        docker pull ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5
-        docker run --rm -v $temp_dir:/install-dir \
-          ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 bash -c "set -x; install /kperf /runkperf /install-dir"
-
-        sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
-        rm -rf $temp_dir
-        docker rmi ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 2>/dev/null || true
-      displayName: Install runkperf binary
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -998,9 +1032,13 @@ stages:
         inlineScript: |
           set -exo pipefail
           set -euo pipefail
-          kubectl create namespace kperf-secrets --dry-run=client -o yaml | kubectl apply -f -
           mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
-      displayName: Prepare kperf Secret namespace
+          kubectl apply -f "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-rbac.yaml"
+          kubectl create configmap kperf-secrets \
+            --namespace=kperf-secrets \
+            --from-file="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-secrets.yaml" \
+            --dry-run=client -o yaml | kubectl apply -f -
+      displayName: Prepare kperf Secret service account and configuration
     - bash: |
         set -euo pipefail
         render_manifest() {
@@ -1019,7 +1057,7 @@ stages:
             -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
-            -e 's/__CL2_PODS_PER_NODE__/28/g' \
+            -e 's/__CL2_PODS_PER_NODE__/30/g' \
             -e 's/__CL2_BIG_GROUP_SIZE__/1/g' \
             -e 's/__CL2_MEDIUM_GROUP_SIZE__/1/g' \
             -e 's/__CL2_SMALL_GROUP_SIZE__/1/g' \
@@ -1032,6 +1070,10 @@ stages:
         }
 
         render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
+        sed \
+          -e 's|__KPERF_IMAGE__|ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5|g' \
+          -e 's/__BUILD_ID__/$(Build.BuildId)/g' \
+          kperf-job.yaml > kperf-rendered.yaml
       workingDirectory: $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats
       displayName: Render CL2 manifest
     - task: AzureCLI@2
@@ -1115,32 +1157,69 @@ stages:
           manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/cl2-rendered.yaml"
           job_details="$(job_reference "$manifest_path")" || exit 1
           read -r job_name namespace <<< "$job_details"
+          delayed_manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-rendered.yaml"
+          delayed_job_details="$(job_reference "$delayed_manifest_path")" || exit 1
+          read -r delayed_job_name delayed_namespace <<< "$delayed_job_details"
+          if [ "$job_name" = "$delayed_job_name" ] && [ "$namespace" = "$delayed_namespace" ]; then
+            echo "The delayed CL2 Job must have a distinct name or namespace." >&2
+            exit 1
+          fi
 
           apply_job "$manifest_path" "$namespace" || exit 1
-          run_concurrent_workload() (
-            set -euo pipefail
-          echo "Starting kperf Secret ingestion at $(date -u +%FT%TZ)"
-          kperf runner run \
-            --kubeconfig "$HOME/.kube/config" \
-            --config "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-secrets.yaml" \
-            --max-retries 0 \
-            --user-agent "telescope-kperf-secrets/$(Build.BuildId)" \
-            --result "$(Build.ArtifactStagingDirectory)/kperf-secrets/result.json"
-          echo "Finished kperf Secret ingestion at $(date -u +%FT%TZ)"
+          wait_for_job "$job_name" "$namespace" &
+          first_job_pid=$!
 
+          run_delayed_job() (
+            start_time=""
+            for attempt in $(seq 1 20); do
+              if start_time="$(kubectl get job "$job_name" --namespace="$namespace" -o jsonpath='{.status.startTime}')" && [ -n "$start_time" ]; then
+                break
+              fi
+              echo "Waiting for CL2 Job $namespace/$job_name startTime ($attempt/20)." >&2
+              start_time=""
+              sleep 30
+            done
+            if [ -z "$start_time" ]; then
+              echo "Unable to determine CL2 Job $namespace/$job_name startTime." >&2
+              exit 1
+            fi
+            start_seconds="$(date -u -d "$start_time" +%s)" || exit 1
+            remaining_seconds=$((start_seconds + 0 - $(date +%s)))
+            echo "CL2 Job $namespace/$job_name started at $start_time; launching $delayed_namespace/$delayed_job_name 0 seconds later."
+            if [ "$remaining_seconds" -gt 0 ]; then
+              sleep "$remaining_seconds"
+            fi
+            apply_job "$delayed_manifest_path" "$delayed_namespace" || exit 1
+            wait_for_job "$delayed_job_name" "$delayed_namespace"
           )
-          run_concurrent_workload &
-          concurrent_pid=$!
-          wait_for_job "$job_name" "$namespace"
+
+          # A failed first Job must not cancel the timer or trigger cluster cleanup.
+          run_delayed_job
+          delayed_status=$?
+          wait "$first_job_pid"
           first_status=$?
-          wait "$concurrent_pid"
-          concurrent_status=$?
-          echo "Workload exit statuses: CL2=$first_status concurrent=$concurrent_status"
-          if [ "$first_status" -ne 0 ] || [ "$concurrent_status" -ne 0 ]; then
+          echo "CL2 Job exit statuses: first=$first_status delayed=$delayed_status"
+          if [ "$first_status" -ne 0 ] || [ "$delayed_status" -ne 0 ]; then
             exit 1
           fi
 
       displayName: Run cluster loader 2
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          set -euo pipefail
+          mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+          kubectl get job kperf-secrets --namespace=kperf-secrets -o json \
+            > "$(Build.ArtifactStagingDirectory)/kperf-secrets/job.json"
+          kubectl logs job/kperf-secrets --namespace=kperf-secrets --container=kperf \
+            > "$(Build.ArtifactStagingDirectory)/kperf-secrets/runner.log"
+          cat "$(Build.ArtifactStagingDirectory)/kperf-secrets/runner.log"
+      condition: always()
+      displayName: Collect kperf Job logs and status
     - task: PublishPipelineArtifact@1
       inputs:
         targetPath: $(Build.ArtifactStagingDirectory)/kperf-secrets

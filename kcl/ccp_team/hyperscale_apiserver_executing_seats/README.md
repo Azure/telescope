@@ -6,14 +6,18 @@ parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The indexed CL2 Job runs eight drivers in `clusterloader2`, with 6 CPU and
-32 GiB requested per driver. H8 also runs kperf directly on the ADO agent,
-concurrently after CL2 Job submission, with no configured delay. There is no
-second CL2 Job. The runner pool remains unchanged from run 89403.
+32 GiB requested per driver. H8 also runs kperf in a Kubernetes Job on `kperfpool`,
+with 6 CPU and 24 GiB requested, after the CL2 Job's `status.startTime` is
+available, with no configured delay. There is no
+second CL2 Job. The CL2 runner pool remains unchanged from run 89403.
+H8 adds one dedicated `Standard_D8ds_v4` node in `kperfpool`, tainted
+`kperf=true:NoSchedule`. The kperf Job selects this pool and tolerates its taint;
+CL2 drivers remain on `cl2pool`. H2/H4 do not provision the kperf pool.
 
-The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
-not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
-The eight drivers target 4,027,680 initial load Deployments in total.
+The initial wave explicitly sizes its workload for 18,000 nodes at 30 pods/node,
+not the provisioned 22,000. Each driver targets 539,460 initial load Deployments at
+400 pods/second, with a randomized creation scheduling window of 1,350 seconds.
+The eight drivers target 4,315,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
@@ -26,28 +30,41 @@ retried; 4,000 successful writes/second is not guaranteed. Unlike
 `runkperf data secret add`, this runner continuously schedules requests without
 waiting for a whole batch to finish.
 
-The pipeline installs the binaries from
+The Job runs the binary from
 `ghcr.io/liyu-ma/kperf:secret-ingestion-20261208`, pinned by digest in `pipeline.k`.
 The image is published and anonymously readable. The stock 0.3.7 timed runner
 does not support Secret POST bodies.
 
 ```bash
 kperf runner run \
-  --kubeconfig "$HOME/.kube/config" \
+  --kubeconfig="" \
   --config kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-secrets.yaml \
   --max-retries 0 \
   --result kperf-secrets-result.json
 ```
 
-The `kperf-secrets` namespace is prepared before CL2 starts. kperf uses the
-ADO service connection's existing kubeconfig, not a new Kubernetes service
-account, and does not create CL2's shared exec-service namespace. The Deployment
-wave's exec service is unchanged.
+The `kperf-secrets` namespace, service account, RoleBinding and configuration
+are prepared before CL2 starts. Its namespace-scoped Role permits only Secret
+creation. The Job uses the automatically mounted service-account token through
+in-cluster authentication; no ADO credentials are copied into the Pod.
+The explicit empty kubeconfig argument prevents the CLI's default file path
+from overriding in-cluster authentication.
+
+The standard `service-accounts` FlowSchema routes this non-system service account
+to `workload-low`. Verify the deployed FlowSchema and APF dispatch metrics in the
+next run; customized cluster policies can change this mapping. This identity
+also avoids the ADO identity's Azure RBAC authorization path. No custom
+FlowSchema or PriorityLevelConfiguration is installed.
+
+kperf does not create CL2's shared exec-service namespace. The Deployment wave's
+exec service is unchanged. The kperf Job has no retries (`backoffLimit: 0`,
+`restartPolicy: Never`) and a 3,900-second deadline including startup and drain.
 
 The one-hour duration controls scheduling; in-flight requests can take longer
 to finish. Up to 14.4 million Secrets can be retained, and the Secret shard can
 exhaust its quota. No Secret data is automatically deleted. Results are
-published as the `kperf-secrets` pipeline artifact; request errors are recorded
+published in `runner.log` with Job status as the `kperf-secrets` pipeline artifact;
+request errors are recorded
 there even if the runner process exits successfully. Use the
 `telescope-kperf-secrets/<build ID>` user agent for audit attribution.
 

@@ -8,13 +8,11 @@ RunClusterLoader2 = lambda \
     serviceConnection: str, \
     manifest: str, \
     delayedManifest: str = "", \
-    delaySeconds: int = 0, \
-    concurrentCommand: str = "" \
+    delaySeconds: int = 0 \
     -> steps.Step {
     assert delaySeconds >= 0, "delaySeconds must not be negative"
     assert delayedManifest or delaySeconds == 0, "delaySeconds requires delayedManifest"
     assert not delayedManifest or delayedManifest != manifest, "CL2 manifests must be distinct"
-    assert not concurrentCommand or not delayedManifest, "Concurrent command and delayed manifest are mutually exclusive"
     delayedSetup = """
 delayed_manifest_path="$(Pipeline.Workspace)/s/${delayedManifest}"
 delayed_job_details="$(job_reference "$delayed_manifest_path")" || exit 1
@@ -61,24 +59,9 @@ echo "CL2 Job exit statuses: first=$first_status delayed=$delayed_status"
 if [ "$first_status" -ne 0 ] || [ "$delayed_status" -ne 0 ]; then
   exit 1
 fi
-""" if delayedManifest else ("""
-run_concurrent_workload() (
-  set -euo pipefail
-${concurrentCommand}
-)
-run_concurrent_workload &
-concurrent_pid=$!
+""" if delayedManifest else """
 wait_for_job "$job_name" "$namespace"
-first_status=$?
-wait "$concurrent_pid"
-concurrent_status=$?
-echo "Workload exit statuses: CL2=$first_status concurrent=$concurrent_status"
-if [ "$first_status" -ne 0 ] || [ "$concurrent_status" -ne 0 ]; then
-  exit 1
-fi
-""" if concurrentCommand else """
-wait_for_job "$job_name" "$namespace"
-""")
+"""
     script = """
 set +eo pipefail
 
