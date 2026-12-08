@@ -1,6 +1,12 @@
 parameters:
-  fio_properties: {} # format: block_size|iodepth|method|runtime|numjobs|file_size
-  storage_name: ''
+  - name: fio_properties # format: block_size|iodepth|method|runtime|numjobs|file_size
+    type: object
+    default: {}
+  - name: storage_name
+    type: string
+    default: ''
+  - name: fio_image
+    type: string
 
 steps:
   - ${{ each property in parameters.fio_properties }}:
@@ -23,6 +29,7 @@ steps:
             --numjobs $numjobs \
             --file_size $file_size \
             --storage_name $STORAGE_NAME \
+            --image "$FIO_IMAGE" \
             --kustomize_dir $KUSTOMIZE_DIR \
             --result_dir $RESULT_DIR
 
@@ -33,4 +40,5 @@ steps:
           KUSTOMIZE_DIR: $(Pipeline.Workspace)/s/modules/kustomize/fio
           RESULT_DIR: $(TEST_RESULTS_DIR)
           FIO_PROPERTY: ${{ property }}
+          FIO_IMAGE: ${{ parameters.fio_image }}
           STORAGE_NAME: ${{ parameters.storage_name }}

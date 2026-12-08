@@ -64,23 +64,18 @@ class TestFio(unittest.TestCase):
             storage_name,
             kustomize_dir,
             result_dir,
+            image="example.registry/fio:3.40",
         )
 
         # Verify the yaml patch was written (once per node)
         mock_yaml_dump.assert_called_once()
+        job_patch = mock_yaml_dump.call_args.args[0]
+        self.assertEqual(job_patch["spec"]["template"]["spec"]["containers"][0]["image"], "example.registry/fio:3.40")
 
-        # Verify subprocess.run was called twice (create and delete commands)
-        self.assertEqual(mock_run.call_count, 2)
-
-        # Verify the create command
-        create_call = mock_run.call_args_list[0]
-        self.assertTrue("kustomize build" in create_call[0][0])
-        self.assertTrue("kubectl apply" in create_call[0][0])
-
-        # Verify the delete command
-        delete_call = mock_run.call_args_list[1]
-        self.assertTrue("kustomize build" in delete_call[0][0])
-        self.assertTrue("kubectl delete" in delete_call[0][0])
+        render = "kubectl kustomize /tmp/kustomize/overlays/fio/deployment | name=fio-0 envsubst"
+        self.assertEqual([call.args[0][-1] for call in mock_run.call_args_list], [
+            f"{render} | kubectl apply -f -", f"{render} | kubectl delete -f -",
+        ])
 
         # Verify the result directory was created
         mock_makedirs.assert_called_once_with(result_dir, exist_ok=True)
@@ -132,9 +127,14 @@ class TestFio(unittest.TestCase):
                 storage_name,
                 kustomize_dir,
                 result_dir,
+                image="example.registry/fio:3.40",
             )
 
         self.assertEqual(str(context.exception), "No ready and schedulable nodes found with label 'fio-dedicated=true'.")
+
+    def test_execute_rejects_empty_image(self):
+        with self.assertRaisesRegex(ValueError, "non-empty Fio container image"):
+            execute("4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results", " ")
 
     @patch("fio.fio.KUBERNETES_CLIENT")
     @patch("fio.fio.yaml.dump")
@@ -177,11 +177,12 @@ class TestFio(unittest.TestCase):
             storage_name,
             kustomize_dir,
             result_dir,
+            image="example.registry/fio:3.40",
         )
 
         # The function should still create the job and patch file
         mock_yaml_dump.assert_called_once()
-        self.assertEqual(mock_run.call_count, 1)  # only create command, delete is skipped due to no pods
+        self.assertEqual(mock_run.call_count, 1)
 
     @patch('builtins.open', new_callable=mock_open)
     @patch('fio.fio.datetime')
@@ -327,13 +328,14 @@ class TestFio(unittest.TestCase):
         mock_args.file_size = "10G"
         mock_args.storage_name = "fio"
         mock_args.kustomize_dir = "/tmp/kustomize"
+        mock_args.image = "example.registry/fio:3.40"
         mock_args.result_dir = "/tmp/results"
         mock_parse_args.return_value = mock_args
 
         main()
 
         mock_execute.assert_called_once_with(
-            "4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results"
+            "4k", 16, "read", 60, 1, "10G", "fio", "/tmp/kustomize", "/tmp/results", "example.registry/fio:3.40"
         )
 
     @patch("argparse.ArgumentParser.parse_args")

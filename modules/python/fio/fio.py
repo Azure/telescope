@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import shlex
 import subprocess
 from datetime import datetime, timezone
 import yaml
@@ -55,7 +56,9 @@ def calculate_pod_startup_latency(pod):
         logger.error(f"Error calculating pod startup latency for pod {pod.metadata.name}: {str(e)}")
         return None
 
-def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_name, kustomize_dir, result_dir):
+def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_name, kustomize_dir, result_dir, image):
+    if not image.strip():
+        raise ValueError("A non-empty Fio container image is required")
     fio_nodes = KUBERNETES_CLIENT.get_ready_nodes(label_selector='fio-dedicated=true')
     if not fio_nodes:
         raise RuntimeError("No ready and schedulable nodes found with label 'fio-dedicated=true'.")
@@ -97,7 +100,7 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
             "spec": {
                 "template": {
                     "spec": {
-                        "containers": [{"name": "fio", "command": fio_command}],
+                        "containers": [{"name": "fio", "command": fio_command, "image": image}],
                         "nodeSelector": {
                             "kubernetes.io/hostname": node_name
                         },
@@ -111,9 +114,10 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
         with open(patch_file, "w", encoding="utf-8") as f:
             yaml.dump(patch, f)
 
-        create_command = f"kustomize build {kustomize_dir}/overlays/{storage_name}/deployment | name={job_name} envsubst | kubectl apply -f -"
-        logger.info(f"Running command: {create_command}")
-        subprocess.run(create_command, shell=True, check=True, capture_output=True)
+        overlay = shlex.quote(os.path.join(kustomize_dir, "overlays", storage_name, "deployment"))
+        create_command = f"kubectl kustomize {overlay} | name={job_name} envsubst | kubectl apply -f -"
+        logger.info("Running command: %s", create_command)
+        subprocess.run(["bash", "-o", "pipefail", "-c", create_command], check=True)
 
     metadata_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}-metadata.json"
     result_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}.json"
@@ -172,9 +176,9 @@ def execute(block_size, iodepth, method, runtime, numjobs, file_size, storage_na
             f.write(json.dumps(metadata) + "\n")
             logger.info(f"Metadata saved to {metadata_path}")
 
-        delete_command = f"kustomize build {kustomize_dir}/overlays/{storage_name}/deployment | name={job_name} envsubst | kubectl delete -f -"
-        logger.info(f"Running command: {delete_command}")
-        subprocess.run(delete_command, shell=True, check=True, capture_output=True)
+        delete_command = f"kubectl kustomize {overlay} | name={job_name} envsubst | kubectl delete -f -"
+        logger.info("Running command: %s", delete_command)
+        subprocess.run(["bash", "-o", "pipefail", "-c", delete_command], check=True)
 
 def collect(vm_size, block_size, iodepth, method, numjobs, file_size, result_dir, run_url, cloud_info):
     raw_result_path = f"{result_dir}/fio-{block_size}-{iodepth}-{method}-{numjobs}-{file_size}.json"
@@ -254,6 +258,7 @@ def main():
     parser_execute.add_argument("--numjobs", type=int, help="Number of jobs")
     parser_execute.add_argument("--file_size", type=str, help="File size")
     parser_execute.add_argument("--storage_name", type=str, help="Storage name")
+    parser_execute.add_argument("--image", required=True, help="Fio container image")
     parser_execute.add_argument("--kustomize_dir", type=str, help="Directory for kustomize")
     parser_execute.add_argument(
         "--result_dir", type=str, help="Directory to store results"
@@ -289,6 +294,7 @@ def main():
             args.storage_name,
             args.kustomize_dir,
             args.result_dir,
+            args.image,
         )
     elif args.command == "collect":
         collect(

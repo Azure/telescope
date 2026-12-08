@@ -13,4 +13,5 @@ steps:
   - template: /steps/engine/fio/execute.yml
     parameters:
       fio_properties: ${{ parameters.engine_input.fio_command_array }}
+      fio_image: ${{ parameters.engine_input.fio_image }}
       storage_name: $(STORAGE_NAME)

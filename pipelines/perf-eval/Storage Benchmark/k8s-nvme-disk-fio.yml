@@ -14,6 +14,7 @@ schedules:
 variables:
   SCENARIO_TYPE: perf-eval
   SCENARIO_NAME: k8s-nvme-disk
+  ACR_RESOURCE_ID: /subscriptions/137f0351-8235-42a6-ac7a-6b46be2d21c7/resourceGroups/telescope/providers/Microsoft.ContainerRegistry/registries/telescope
 
 stages:
   - stage: azure_eastus2
@@ -27,6 +28,7 @@ stages:
           topology: k8s-os-disk
           engine: fio
           engine_input:
+            fio_image: telescope.azurecr.io/perf-eval/fio:3.40
             fio_command_array:
               - "128k|16|write|600|16|32G"
               - "128k|16|read|600|16|32G"
