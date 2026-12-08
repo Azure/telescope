@@ -119,8 +119,7 @@ exit 124
                         "nodeSelector": {"kubernetes.io/os": "linux"},
                         "tolerations": [{
                             "key": "CriticalAddonsOnly",
-                            "operator": "Equal",
-                            "value": "true",
+                            "operator": "Exists",
                             "effect": "NoSchedule",
                         }],
                         "affinity": {
@@ -129,7 +128,8 @@ exit 124
                                     "nodeSelectorTerms": [{
                                         "matchExpressions": [{
                                             "key": "karpenter.sh/nodepool",
-                                            "operator": "DoesNotExist",
+                                            "operator": "NotIn",
+                                            "values": ["default", "spot"],
                                         }],
                                     }],
                                 },
