@@ -997,7 +997,7 @@ stages:
             -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
-            -e 's/__CL2_PODS_PER_NODE__/25/g' \
+            -e 's/__CL2_PODS_PER_NODE__/28/g' \
             -e 's/__CL2_BIG_GROUP_SIZE__/1/g' \
             -e 's/__CL2_MEDIUM_GROUP_SIZE__/1/g' \
             -e 's/__CL2_SMALL_GROUP_SIZE__/1/g' \
@@ -1010,7 +1010,7 @@ stages:
         }
 
         render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
-        render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 750
+        render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
       workingDirectory: $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats
       displayName: Render CL2 manifest
     - task: AzureCLI@2

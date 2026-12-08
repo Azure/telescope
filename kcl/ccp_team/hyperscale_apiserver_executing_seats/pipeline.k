@@ -41,7 +41,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "32Gi"
         qps = 350
         burst = 100
-        podsPerNode = 25
+        podsPerNode = 28
         workloadNodes = 18000
     }
 }
@@ -206,7 +206,7 @@ render_manifest() {
 
 render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
 """ + ("""
-render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 750
+render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
 """ if size == "H8" else "")
             },
             k8s.RunClusterLoader2(

@@ -10,10 +10,10 @@ indexed Job runs four drivers in `clusterloader2-second`, with no configured del
 after the first Job's Kubernetes `status.startTime` is available. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
-The initial wave explicitly sizes its workload for 18,000 nodes at 25 pods/node,
-not the provisioned 22,000. Each driver targets 449,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,125 seconds.
-The eight drivers target 3,595,680 initial load Deployments in total.
+The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
+not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
+400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
+The eight drivers target 4,027,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
@@ -22,10 +22,10 @@ enough main-etcd space for the larger Deployment and ReplicaSet workload.
 The second wave uses the separate `cl2-secrets.yaml` manifest. It creates only
 Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,
 Pod, or reconciliation/measurement modules from the initial wave. Each driver
-creates 10,800 Secrets in each of 100 namespaces: 1,080,000 Secrets per driver,
-or 4,320,000 across all four drivers. The Secret count is independent of node
-count. A dedicated global QPS tuning set paces creation at 750 operations/second
-per driver (3,000 combined), with burst 100. This gives a nominal 24-minute
+creates 15,300 Secrets in each of 100 namespaces: 1,530,000 Secrets per driver,
+or 6,120,000 across all four drivers. The Secret count is independent of node
+count. A dedicated global QPS tuning set paces creation at 850 operations/second
+per driver (3,400 combined), with burst 100. This gives a nominal 30-minute
 creation schedule, not a hard runtime limit or a guarantee of successful writes.
 Neither wave's pacing caps HTTP retries.
 

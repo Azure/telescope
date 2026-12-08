@@ -204,8 +204,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-                self.assertEqual(load_pods, 449460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 18 * 60 + 45)
+                self.assertEqual(load_pods, 503460)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
@@ -218,7 +218,7 @@ class TestStaggeredCl2(unittest.TestCase):
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_second_wave_runs_only_secret_creation_with_twenty_four_minute_nominal_schedule(self):
+    def test_second_wave_runs_only_secret_creation_with_thirty_minute_nominal_schedule(self):
         documents = self.render_waves()[1]
         job = next(item for item in documents if item["kind"] == "Job")
         self.assertEqual(job["metadata"]["namespace"], "clusterloader2-second")
@@ -264,11 +264,11 @@ class TestStaggeredCl2(unittest.TestCase):
         tuning = next(item for item in config["tuningSets"] if item["name"] == phase["tuningSet"])
         qps = tuning["globalQPSLoad"]["qps"]
         secret_count = config["namespace"]["number"] * phase["replicasPerNamespace"]
-        self.assertEqual(qps, 750)
+        self.assertEqual(qps, 850)
         self.assertEqual(tuning["globalQPSLoad"]["burst"], 100)
-        self.assertEqual(secret_count, 1080000)
-        self.assertEqual(secret_count / qps, 24 * 60)
-        self.assertEqual(secret_count * job["spec"]["parallelism"], 4320000)
+        self.assertEqual(secret_count, 1530000)
+        self.assertEqual(secret_count / qps, 30 * 60)
+        self.assertEqual(secret_count * job["spec"]["parallelism"], 6120000)
 
     def test_other_tiers_keep_single_deployment_wave(self):
         for tier in ("H2", "H4"):
