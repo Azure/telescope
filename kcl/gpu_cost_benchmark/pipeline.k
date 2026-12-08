@@ -565,7 +565,12 @@ if [ -z "$AIMANAGER_ENDPOINT" ] || [ -z "$AIMANAGER_API_KEY" ]; then
   echo "AI Manager endpoint or key is empty."
   exit 1
 fi
-set -x
+
+kubectl create secret generic vllm-bench-auth \
+  --namespace "${NAMESPACE}" \
+  --from-literal=OPENAI_API_KEY="$AIMANAGER_API_KEY" \
+  --from-literal=OPENAI_BASE_URL="$AIMANAGER_ENDPOINT" \
+  --dry-run=client -o yaml | kubectl apply -f -
 
 cat > /tmp/startup-metrics.json <<EOF
 {}
@@ -573,8 +578,7 @@ EOF
 
 START_SECONDS=$(date +%s)
 
-set +x
-cat <<EOF | kubectl apply -f -
+cat <<'EOF' | kubectl apply -f -
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -591,7 +595,15 @@ spec:
         image: ${VLLM_IMAGE}
         env:
         - name: OPENAI_API_KEY
-          value: "$AIMANAGER_API_KEY"
+          valueFrom:
+            secretKeyRef:
+              name: vllm-bench-auth
+              key: OPENAI_API_KEY
+        - name: OPENAI_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: vllm-bench-auth
+              key: OPENAI_BASE_URL
         command:
         - bash
         - -lc
@@ -616,7 +628,7 @@ spec:
             set +e
             timeout ${CASE_TIMEOUT_SECONDS}s vllm bench serve \\
               --backend openai-chat \\
-              --base-url "$AIMANAGER_ENDPOINT" \\
+              --base-url "$OPENAI_BASE_URL" \\
               --endpoint /chat/completions \\
               --model ${AIMANAGER_DEPLOYMENT} \\
               --dataset-name random \\

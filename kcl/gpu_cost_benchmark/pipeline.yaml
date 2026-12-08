@@ -696,7 +696,11 @@ stages:
             echo "AI Manager endpoint or key is empty."
             exit 1
           fi
-          set -x
+          kubectl create secret generic vllm-bench-auth \
+            --namespace "vllm-benchmark" \
+            --from-literal=OPENAI_API_KEY="$AIMANAGER_API_KEY" \
+            --from-literal=OPENAI_BASE_URL="$AIMANAGER_ENDPOINT" \
+            --dry-run=client -o yaml | kubectl apply -f -
 
           cat > /tmp/startup-metrics.json <<EOF
           {}
@@ -704,8 +708,7 @@ stages:
 
           START_SECONDS=$(date +%s)
 
-          set +x
-          cat <<EOF | kubectl apply -f -
+          cat <<'EOF' | kubectl apply -f -
           apiVersion: batch/v1
           kind: Job
           metadata:
@@ -722,7 +725,15 @@ stages:
                   image: vllm/vllm-openai:latest
                   env:
                   - name: OPENAI_API_KEY
-                    value: "$AIMANAGER_API_KEY"
+                    valueFrom:
+                      secretKeyRef:
+                        name: vllm-bench-auth
+                        key: OPENAI_API_KEY
+                  - name: OPENAI_BASE_URL
+                    valueFrom:
+                      secretKeyRef:
+                        name: vllm-bench-auth
+                        key: OPENAI_BASE_URL
                   command:
                   - bash
                   - -lc
@@ -747,7 +758,7 @@ stages:
                       set +e
                       timeout 1200s vllm bench serve \
                         --backend openai-chat \
-                        --base-url "$AIMANAGER_ENDPOINT" \
+                        --base-url "$OPENAI_BASE_URL" \
                         --endpoint /chat/completions \
                         --model qwen35-9b \
                         --dataset-name random \
