@@ -5,10 +5,12 @@ import lib.const
 import lib.steps.azure
 import lib.steps.common
 import lib.steps.k8s
+import lib.steps.kperf
 
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
 LOCATION = "southeastasia"
+KPERF_IMAGE = "ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5"
 
 schema Cl2Config:
     nodeCount: int
@@ -23,7 +25,7 @@ schema Cl2Config:
     workloadNodes: int = 0
 
 # Preserve per-tier concurrency; H2/H4 fit two drivers per runner node.
-# H8 reserves twelve runner nodes for eight initial and four delayed drivers.
+# Preserve H8 runner capacity from the baseline experiment.
 CL2_CONFIGS: {str: Cl2Config} = {
     "H2": Cl2Config {
         nodeCount = 1
@@ -170,6 +172,16 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                         # Reserve scheduling headroom for high-density workloads.
                         "node-pods": "300"
                 }),
+            if size == "H8":
+                kperf.InstallRunkperf(KPERF_IMAGE),
+                azure.AzCli(
+                    const.DEFAULT_SERVICE_CONNECTION,
+                    "Prepare kperf Secret namespace",
+                    """
+set -euo pipefail
+kubectl create namespace kperf-secrets --dry-run=client -o yaml | kubectl apply -f -
+mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+"""),
             steps.Bash {
                 displayName = "Render CL2 manifest"
                 workingDirectory = "$(Pipeline.Workspace)/s/${cl2Directory}"
@@ -187,7 +199,6 @@ render_manifest() {
     -e "s/__CL2_NAMESPACE__/$namespace/g" \\
     -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \\
     -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \\
-    -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \\
     -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
@@ -205,22 +216,34 @@ render_manifest() {
 }
 
 render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
-""" + ("""
-render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
-""" if size == "H8" else "")
+"""
             },
             k8s.RunClusterLoader2(
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
-                delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
-                delaySeconds = 0),
+                concurrentCommand = """
+echo "Starting kperf Secret ingestion at $(date -u +%FT%TZ)"
+kperf runner run \\
+  --kubeconfig "$HOME/.kube/config" \\
+  --config "$(Pipeline.Workspace)/s/${cl2Directory}/kperf-secrets.yaml" \\
+  --max-retries 0 \\
+  --user-agent "telescope-kperf-secrets/$(Build.BuildId)" \\
+  --result "$(Build.ArtifactStagingDirectory)/kperf-secrets/result.json"
+echo "Finished kperf Secret ingestion at $(date -u +%FT%TZ)"
+""" if size == "H8" else ""),
+            if size == "H8":
+                steps.Task {
+                    task = "PublishPipelineArtifact@1"
+                    displayName = "Publish kperf Secret results"
+                    condition = "always()"
+                    inputs = {
+                        targetPath = "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+                        artifact = "kperf-secrets"
+                    }
+                },
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
-            if size == "H8":
-                k8s.PrintCl2PodLogs(
-                    const.DEFAULT_SERVICE_CONNECTION,
-                    "clusterloader2-second"),
             azure.DeleteResourceGroupAsync(
                 const.DEFAULT_SERVICE_CONNECTION,
                 RESOURCE_GROUP,

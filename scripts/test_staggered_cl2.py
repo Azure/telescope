@@ -37,6 +37,11 @@ with open(os.environ["CL2_TEST_STATE"], "r+") as stream:
             output = str(state["clock"])
     elif command == "sleep":
         state["clock"] += int(args[0])
+    elif command == "kperf":
+        state["events"].append(["kperf", state["clock"]])
+        state["secondAttempted"] = True
+        if state["secondCondition"] == "Failed":
+            status = 1
     elif command == "kubectl":
         if args[0] == "create" and "--dry-run=client" in args:
             if args[1] == "namespace":
@@ -93,7 +98,7 @@ class TestStaggeredCl2(unittest.TestCase):
         render = next(step for step in self.steps(tier) if step.get("displayName") == "Render CL2 manifest")
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
-            for name in ("cl2.yaml", "cl2-secrets.yaml"):
+            for name in ("cl2.yaml",):
                 shutil.copyfile(SCENARIO / name, workspace / name)
             subprocess.run(["bash"], input=render["bash"], text=True, cwd=directory, check=True)
             return [
@@ -110,7 +115,7 @@ class TestStaggeredCl2(unittest.TestCase):
             source = tools / "fake"
             source.write_text(FAKE_TOOLS)
             source.chmod(0o755)
-            for name in ("kubectl", "date", "sleep"):
+            for name in ("kubectl", "date", "sleep", "kperf"):
                 (tools / name).symlink_to(source)
             state_path = workspace / "state.json"
             state_path.write_text(json.dumps({
@@ -135,7 +140,7 @@ class TestStaggeredCl2(unittest.TestCase):
             )
             return result, json.loads(state_path.read_text())["events"]
 
-    def test_second_wave_launches_without_delay_for_either_first_outcome(self):
+    def test_kperf_runs_even_if_cl2_fails(self):
         for condition, expected_status in (("Complete", 0), ("Failed", 1)):
             with self.subTest(first=condition):
                 result, events = self.run_jobs(first=condition)
@@ -143,20 +148,19 @@ class TestStaggeredCl2(unittest.TestCase):
                 launches = [event for event in events if event[0] == "apply"]
                 self.assertEqual(launches, [
                     ["apply", "clusterloader2", 140],
-                    ["apply", "clusterloader2-second", 140],
                 ])
-                self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
+                self.assertTrue(any(event[0] == "kperf" for event in events))
 
-    def test_second_wave_failure_is_reported_after_first_wave_succeeds(self):
+    def test_kperf_failure_is_reported_after_cl2_succeeds(self):
         result, events = self.run_jobs(second="Failed")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(["condition", "clusterloader2", "Complete"], events)
-        self.assertIn(["condition", "clusterloader2-second", "Failed"], events)
+        self.assertTrue(any(event[0] == "kperf" for event in events))
 
-    def test_failed_second_launch_still_waits_for_first_wave(self):
-        result, events = self.run_jobs(first="after-second", second_apply_fails=True)
+    def test_kperf_failure_still_waits_for_cl2(self):
+        result, events = self.run_jobs(first="after-second", second="Failed")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        second_launch = next(i for i, event in enumerate(events) if event[:2] == ["apply", "clusterloader2-second"])
+        second_launch = next(i for i, event in enumerate(events) if event[0] == "kperf")
         first_completion = events.index(["condition", "clusterloader2", "Complete"])
         self.assertGreater(first_completion, second_launch)
 
@@ -207,8 +211,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertEqual(load_pods, 503460)
                 self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
-        self.assertEqual(driver_counts, [8, 4])
-        self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
+        self.assertEqual(driver_counts, [8])
         self.assertLess(total_pods, kwok_nodes * pod_slots)
         runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
         runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
@@ -218,57 +221,21 @@ class TestStaggeredCl2(unittest.TestCase):
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_second_wave_runs_only_secret_creation_with_thirty_minute_nominal_schedule(self):
-        documents = self.render_waves()[1]
-        job = next(item for item in documents if item["kind"] == "Job")
-        self.assertEqual(job["metadata"]["namespace"], "clusterloader2-second")
-        self.assertEqual(job["spec"]["completionMode"], "Indexed")
-        self.assertEqual(job["spec"]["backoffLimitPerIndex"], 0)
-        self.assertNotIn("backoffLimit", job["spec"])
-        self.assertNotIn("maxFailedIndexes", job["spec"])
-        pod = job["spec"]["template"]["spec"]
-        container = pod["containers"][0]
-        self.assertEqual(
-            [arg for arg in container["args"] if arg.startswith("--enable-exec-service=")],
-            ["--enable-exec-service=false"],
-        )
-        config_path = next(arg.split("=", 1)[1] for arg in container["args"] if arg.startswith("--testconfig="))
-        self.assertFalse(any(arg.startswith("--testoverrides=") for arg in container["args"]))
-        mounts = {
-            mount["mountPath"]: mount
-            for mount in container["volumeMounts"]
-        }
-        config_mount = mounts["/root/perf-tests/clusterloader2/" + config_path]
-        volume = next(item for item in pod["volumes"] if item["name"] == config_mount["name"])
-        configmap = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == volume["configMap"]["name"])
-        config = yaml.safe_load(configmap["data"][config_mount["subPath"]])
-        self.assertFalse(config["namespace"]["deleteStaleNamespaces"])
-        self.assertFalse(config["namespace"]["deleteAutomanagedNamespaces"])
-        self.assertEqual(len(config["steps"]), 1)
-        step = config["steps"][0]
-        self.assertNotIn("module", step)
-        self.assertNotIn("measurements", step)
-        self.assertEqual(len(step["phases"]), 1)
-        phase = step["phases"][0]
-        self.assertEqual(phase["namespaceRange"], {"min": 1, "max": config["namespace"]["number"]})
-        self.assertEqual(len(phase["objectBundle"]), 1)
-        template_path = phase["objectBundle"][0]["objectTemplatePath"]
-        template_mount = mounts[str(Path(config_mount["mountPath"]).parent / template_path)]
-        self.assertEqual(template_mount["name"], volume["name"])
-        template = configmap["data"][template_mount["subPath"]]
-        secret = yaml.safe_load(template.replace("{{.Name}}", "secret-0"))
-        self.assertEqual(secret["kind"], "Secret")
-        self.assertEqual(secret["type"], "Opaque")
-        self.assertEqual(sum(len(value.encode("ascii")) for value in secret["stringData"].values()), 128)
-        self.assertEqual(set(configmap["data"]), {config_mount["subPath"], template_mount["subPath"]})
-        tuning = next(item for item in config["tuningSets"] if item["name"] == phase["tuningSet"])
-        qps = tuning["globalQPSLoad"]["qps"]
-        secret_count = config["namespace"]["number"] * phase["replicasPerNamespace"]
-        self.assertEqual(qps, 850)
-        self.assertEqual(tuning["globalQPSLoad"]["burst"], 100)
-        self.assertEqual(secret_count, 1530000)
-        self.assertEqual(secret_count / qps, 30 * 60)
-        self.assertEqual(secret_count * job["spec"]["parallelism"], 6120000)
+    def test_kperf_creates_secrets_for_one_hour_without_retries(self):
+        config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
+        self.assertEqual(config["rate"], 4000)
+        self.assertEqual(config["duration"], 3600)
+        self.assertEqual(config["total"], 0)
+        self.assertEqual(config["maxRetries"], 0)
+        self.assertEqual(len(config["requests"]), 1)
+        request = config["requests"][0]["postDel"]
+        self.assertEqual(request["resource"], "secrets")
+        self.assertEqual(request["payloadSize"], 128)
+        self.assertEqual(request["deleteRatio"], 0)
+        script = next(step for step in self.steps("H8") if step.get("displayName") == "Run cluster loader 2")["inputs"]["inlineScript"]
+        self.assertIn("--max-retries 0", script)
+        self.assertIn("/kperf-secrets.yaml", script)
+        self.assertNotIn("clusterloader2-second", script)
 
     def test_other_tiers_keep_single_deployment_wave(self):
         for tier in ("H2", "H4"):

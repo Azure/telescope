@@ -246,7 +246,6 @@ stages:
             -e "s/__CL2_NAMESPACE__/$namespace/g" \
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
-            -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
             -e 's/__CL2_QPS__/4000/g' \
@@ -619,7 +618,6 @@ stages:
             -e "s/__CL2_NAMESPACE__/$namespace/g" \
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
-            -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
             -e 's/__CL2_QPS__/4000/g' \
@@ -978,6 +976,31 @@ stages:
           export PYTHONPATH=$PYTHONPATH:$(pwd)
           python3 kwok/kwok.py   --action validate   --node-count 22000   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 60 --validate-success-threshold 0.9 --log-level WARNING --node-create-workers 8 --node-create-qps 20 --pod-play-stage-parallelism 150 --node-pods 300
       displayName: Validate KWOK Nodes
+    - script: |
+        set -euo pipefail
+        set -x
+
+        temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
+        docker rmi ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 2>/dev/null || true
+        docker pull ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5
+        docker run --rm -v $temp_dir:/install-dir \
+          ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 bash -c "set -x; install /kperf /runkperf /install-dir"
+
+        sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
+        rm -rf $temp_dir
+        docker rmi ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5 2>/dev/null || true
+      displayName: Install runkperf binary
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          set -euo pipefail
+          kubectl create namespace kperf-secrets --dry-run=client -o yaml | kubectl apply -f -
+          mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+      displayName: Prepare kperf Secret namespace
     - bash: |
         set -euo pipefail
         render_manifest() {
@@ -992,7 +1015,6 @@ stages:
             -e "s/__CL2_NAMESPACE__/$namespace/g" \
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
-            -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
             -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
@@ -1010,7 +1032,6 @@ stages:
         }
 
         render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
-        render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
       workingDirectory: $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats
       displayName: Render CL2 manifest
     - task: AzureCLI@2
@@ -1094,53 +1115,38 @@ stages:
           manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/cl2-rendered.yaml"
           job_details="$(job_reference "$manifest_path")" || exit 1
           read -r job_name namespace <<< "$job_details"
-          delayed_manifest_path="$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/cl2-second-rendered.yaml"
-          delayed_job_details="$(job_reference "$delayed_manifest_path")" || exit 1
-          read -r delayed_job_name delayed_namespace <<< "$delayed_job_details"
-          if [ "$job_name" = "$delayed_job_name" ] && [ "$namespace" = "$delayed_namespace" ]; then
-            echo "The delayed CL2 Job must have a distinct name or namespace." >&2
-            exit 1
-          fi
 
           apply_job "$manifest_path" "$namespace" || exit 1
-          wait_for_job "$job_name" "$namespace" &
-          first_job_pid=$!
+          run_concurrent_workload() (
+            set -euo pipefail
+          echo "Starting kperf Secret ingestion at $(date -u +%FT%TZ)"
+          kperf runner run \
+            --kubeconfig "$HOME/.kube/config" \
+            --config "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-secrets.yaml" \
+            --max-retries 0 \
+            --user-agent "telescope-kperf-secrets/$(Build.BuildId)" \
+            --result "$(Build.ArtifactStagingDirectory)/kperf-secrets/result.json"
+          echo "Finished kperf Secret ingestion at $(date -u +%FT%TZ)"
 
-          run_delayed_job() (
-            start_time=""
-            for attempt in $(seq 1 20); do
-              if start_time="$(kubectl get job "$job_name" --namespace="$namespace" -o jsonpath='{.status.startTime}')" && [ -n "$start_time" ]; then
-                break
-              fi
-              echo "Waiting for CL2 Job $namespace/$job_name startTime ($attempt/20)." >&2
-              start_time=""
-              sleep 30
-            done
-            if [ -z "$start_time" ]; then
-              echo "Unable to determine CL2 Job $namespace/$job_name startTime." >&2
-              exit 1
-            fi
-            start_seconds="$(date -u -d "$start_time" +%s)" || exit 1
-            remaining_seconds=$((start_seconds + 0 - $(date +%s)))
-            echo "CL2 Job $namespace/$job_name started at $start_time; launching $delayed_namespace/$delayed_job_name 0 seconds later."
-            if [ "$remaining_seconds" -gt 0 ]; then
-              sleep "$remaining_seconds"
-            fi
-            apply_job "$delayed_manifest_path" "$delayed_namespace" || exit 1
-            wait_for_job "$delayed_job_name" "$delayed_namespace"
           )
-
-          # A failed first Job must not cancel the timer or trigger cluster cleanup.
-          run_delayed_job
-          delayed_status=$?
-          wait "$first_job_pid"
+          run_concurrent_workload &
+          concurrent_pid=$!
+          wait_for_job "$job_name" "$namespace"
           first_status=$?
-          echo "CL2 Job exit statuses: first=$first_status delayed=$delayed_status"
-          if [ "$first_status" -ne 0 ] || [ "$delayed_status" -ne 0 ]; then
+          wait "$concurrent_pid"
+          concurrent_status=$?
+          echo "Workload exit statuses: CL2=$first_status concurrent=$concurrent_status"
+          if [ "$first_status" -ne 0 ] || [ "$concurrent_status" -ne 0 ]; then
             exit 1
           fi
 
       displayName: Run cluster loader 2
+    - task: PublishPipelineArtifact@1
+      inputs:
+        targetPath: $(Build.ArtifactStagingDirectory)/kperf-secrets
+        artifact: kperf-secrets
+      condition: always()
+      displayName: Publish kperf Secret results
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal
@@ -1151,18 +1157,6 @@ stages:
           for pod in $(kubectl get pods --namespace="clusterloader2" -l job-name=cl2 -o jsonpath='{.items[*].metadata.name}'); do
             echo "===== Logs for pod: $pod ====="
             kubectl logs --namespace="clusterloader2" "$pod" || true
-          done
-      displayName: Print cl2 pod logs
-    - task: AzureCLI@2
-      inputs:
-        azureSubscription: Azure-for-Telescope-internal
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -exo pipefail
-          for pod in $(kubectl get pods --namespace="clusterloader2-second" -l job-name=cl2 -o jsonpath='{.items[*].metadata.name}'); do
-            echo "===== Logs for pod: $pod ====="
-            kubectl logs --namespace="clusterloader2-second" "$pod" || true
           done
       displayName: Print cl2 pod logs
     - task: AzureCLI@2
