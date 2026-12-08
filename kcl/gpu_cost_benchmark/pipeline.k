@@ -382,7 +382,7 @@ if [ -n "$BENCH_POD" ]; then
 else
   echo "No pod found for completed vllm-bench job; skipping per-case log export."
 fi
-kubectl logs --namespace="${NAMESPACE}" "$BENCH_POD" > /tmp/vllm-bench.log
+kubectl logs --namespace="${NAMESPACE}" "$BENCH_POD" | tee /tmp/vllm-bench.log
 python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \\
   --log-file /tmp/vllm-bench.log \\
   --default-input-tokens ${INPUT_TOKENS} \\
@@ -796,7 +796,7 @@ if [ -n "$BENCH_POD" ]; then
 else
   echo "No pod found for completed vllm-bench job; skipping per-case log export."
 fi
-kubectl logs --namespace="${NAMESPACE}" "$BENCH_POD" > /tmp/vllm-bench.log
+kubectl logs --namespace="${NAMESPACE}" "$BENCH_POD" | tee /tmp/vllm-bench.log
 python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \\
   --log-file /tmp/vllm-bench.log \\
   --default-input-tokens ${INPUT_TOKENS} \\
