@@ -285,9 +285,17 @@ spec:
           echo "[]" > /tmp/vllm-bench-results.json
           for CASE_SPEC in ${BENCHMARK_CASE_SPECS}; do
             IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+            if [ -z "$CASE_RPS" ] || [ -z "$CASE_INPUT_TOKENS" ] || [ -z "$CASE_OUTPUT_TOKENS" ]; then
+              echo "Invalid CASE_SPEC='$CASE_SPEC' (rps/input/output must all be non-empty)." >&2
+              exit 1
+            fi
             CASE_NAME="in\${CASE_INPUT_TOKENS}-out\${CASE_OUTPUT_TOKENS}-rps\${CASE_RPS}"
             CASE_RESULT="/tmp/vllm-bench-result-\${CASE_NAME}.json"
             CASE_NUM_PROMPTS=$((CASE_RPS * ${TARGET_DURATION_SECONDS}))
+            if [ "$CASE_NUM_PROMPTS" -le 0 ]; then
+              echo "Computed CASE_NUM_PROMPTS=$CASE_NUM_PROMPTS for CASE_SPEC='$CASE_SPEC'; refusing to continue." >&2
+              exit 1
+            fi
             CASE_START_SECONDS=$(date +%s)
             echo "Running benchmark case \${CASE_NAME}"
             set +e
@@ -310,8 +318,12 @@ spec:
               cat "$CASE_RESULT"
             else
               CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+              SAFE_CASE_EXIT_CODE=${CASE_EXIT_CODE:-1}
+              SAFE_CASE_DURATION_SECONDS=${CASE_DURATION_SECONDS:-0}
+              SAFE_CASE_NUM_PROMPTS=${CASE_NUM_PROMPTS:-0}
+              SAFE_CASE_RPS=${CASE_RPS:-0}
               printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\\n' \\
-                "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+                "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS"
             fi
             printf '\\n__VLLM_CASE_JSON_END__\\n'
             if [ "$CASE_EXIT_CODE" -ne 0 ]; then
@@ -588,9 +600,17 @@ spec:
           echo "[]" > /tmp/vllm-bench-results.json
           for CASE_SPEC in ${BENCHMARK_CASE_SPECS}; do
             IFS=':' read -r CASE_RPS CASE_INPUT_TOKENS CASE_OUTPUT_TOKENS <<< "$CASE_SPEC"
+            if [ -z "$CASE_RPS" ] || [ -z "$CASE_INPUT_TOKENS" ] || [ -z "$CASE_OUTPUT_TOKENS" ]; then
+              echo "Invalid CASE_SPEC='$CASE_SPEC' (rps/input/output must all be non-empty)." >&2
+              exit 1
+            fi
             CASE_NAME="in\${CASE_INPUT_TOKENS}-out\${CASE_OUTPUT_TOKENS}-rps\${CASE_RPS}"
             CASE_RESULT="/tmp/vllm-bench-result-\${CASE_NAME}.json"
             CASE_NUM_PROMPTS=$((CASE_RPS * ${TARGET_DURATION_SECONDS}))
+            if [ "$CASE_NUM_PROMPTS" -le 0 ]; then
+              echo "Computed CASE_NUM_PROMPTS=$CASE_NUM_PROMPTS for CASE_SPEC='$CASE_SPEC'; refusing to continue." >&2
+              exit 1
+            fi
             CASE_START_SECONDS=$(date +%s)
             echo "Running benchmark case \${CASE_NAME}"
             set +e
@@ -613,8 +633,12 @@ spec:
               cat "$CASE_RESULT"
             else
               CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+              SAFE_CASE_EXIT_CODE=${CASE_EXIT_CODE:-1}
+              SAFE_CASE_DURATION_SECONDS=${CASE_DURATION_SECONDS:-0}
+              SAFE_CASE_NUM_PROMPTS=${CASE_NUM_PROMPTS:-0}
+              SAFE_CASE_RPS=${CASE_RPS:-0}
               printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null}\\n' \\
-                "$CASE_EXIT_CODE" "$CASE_DURATION_SECONDS" "$CASE_NUM_PROMPTS" "$CASE_RPS"
+                "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS"
             fi
             printf '\\n__VLLM_CASE_JSON_END__\\n'
             if [ "$CASE_EXIT_CODE" -ne 0 ]; then
