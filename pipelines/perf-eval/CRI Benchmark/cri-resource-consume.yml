@@ -53,16 +53,6 @@ stages:
               kubernetes_version: "1.31"
               pod_startup_latency_threshold: 25s
               scrape_kubelets: True
-            ${{ if eq(parameters.runHighLoad, true) }}:
-              n10-p1100-memory-ephemeral:
-                node_count: 10
-                max_pods: 110
-                repeats: 1
-                operation_timeout: 11m
-                load_type: memory
-                kubernetes_version: "1.31"
-                pod_startup_latency_threshold: 25s
-                scrape_kubelets: True
             n10-p300-memory-managed:
               node_count: 10
               max_pods: 30
@@ -83,6 +73,16 @@ stages:
               pod_startup_latency_threshold: 25s
               k8s_os_disk_type: Managed
               scrape_kubelets: True
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory-ephemeral:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.31"
+                pod_startup_latency_threshold: 25s
+                scrape_kubelets: True
               n10-p1100-memory-managed:
                 node_count: 10
                 max_pods: 110
