@@ -41,7 +41,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "32Gi"
         qps = 350
         burst = 100
-        podsPerNode = 28
+        podsPerNode = 50
         workloadNodes = 18000
     }
 }
@@ -188,6 +188,9 @@ render_manifest() {
     -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \\
     -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \\
     -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \\
+    -e 's/__CL2_RUN_ID__/$(RUN_ID)/g' \\
+    -e 's/__CL2_WORKLOAD_NAMESPACES__/${cl2Config.workloadNodes // 100}/g' \\
+    -e 's/__CL2_DEPLOYMENTS_PER_NAMESPACE__/${cl2Config.podsPerNode * 100}/g' \\
     -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
@@ -204,7 +207,7 @@ render_manifest() {
   fi
 }
 
-render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
+render_manifest ${"cl2-deployments.yaml" if size == "H8" else "cl2.yaml"} ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${500 if size == "H8" else 750}
 """ + ("""
 render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
 """ if size == "H8" else "")
@@ -213,7 +216,8 @@ render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-r
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
                 delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
-                delaySeconds = 0),
+                delaySeconds = 0,
+                backgroundCommand = """exec python3 -u "$(Pipeline.Workspace)/s/scripts/cleanup_running_deployments.py" --run-id "$(RUN_ID)" --delete-qps 4000""" if size == "H8" else ""),
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),

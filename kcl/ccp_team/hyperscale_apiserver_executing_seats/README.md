@@ -10,14 +10,43 @@ indexed Job runs four drivers in `clusterloader2-second`, with no configured del
 after the first Job's Kubernetes `status.startTime` is available. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
-The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
-not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
-The eight drivers target 4,027,680 initial load Deployments in total.
-Scaling and deletion timings also derive from this throughput.
-The 6.6 million advertised pod slots also leave room for CL2's
-DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
-enough main-etcd space for the larger Deployment and ReplicaSet workload.
+The initial H8 wave uses `cl2-deployments.yaml`, a creation-only scenario sized
+for 18,000 workload nodes at 50 pods/node per driver. Each driver creates 5,000
+single-Pod Deployments in each of 180 namespaces: 900,000 Deployments per driver,
+or 7,200,000 total. A global QPS tuning set per driver paces logical creation at
+500/s (4,000/s combined), with burst 100, for a nominal 30-minute schedule.
+This direct object count does not subtract the old scenario's Job reservations.
+Both H8 waves disable the exec service. There are no Deployment startup/wait
+measurements, scaling phases, DaemonSets, or scheduler-throughput modules in the
+creation-only first wave; external deletion would invalidate those measurements.
+H2/H4 retain their existing Deployment scenario and throughput.
+
+The pipeline runs [cleanup_running_deployments.py](../../../scripts/cleanup_running_deployments.py)
+on the pipeline agent alongside the H8 Jobs, using the existing kubeconfig and
+installed Python Kubernetes client. It LIST/WATCHes Running Pods with this
+run's `telescope-run=$(RUN_ID),group=load` labels. Before deleting, it re-reads the
+Pod and follows its controller ownership through ReplicaSet to Deployment,
+verifying labels and UIDs at each level. Only single-replica Deployments are
+eligible; Pod phase Running is sufficient, not readiness or availability.
+Deployment DELETE uses background propagation and UID/resourceVersion
+preconditions. It never directly deletes workload namespaces, ReplicaSets, or Pods.
+
+Cleanup is best-effort: 64 workers, a bounded 4,096-item queue, and a shared
+4,000 Deployment DELETE-attempts/s ceiling, including retries. API reads and
+cascading controller writes are additional traffic. Retries are bounded per
+queued candidate; periodic paginated relists revisit skipped/failed candidates.
+Errors, queue overflows, unsupported replica counts, and accepted-delete totals
+are logged. Accepted deletion does not mean dependants have disappeared.
+Cleanup access failures stop the helper and emit pipeline warnings; creation
+continues. The helper is stopped when the CL2 runner exits, including failures.
+
+The 7.2-million cumulative Pod target exceeds the 6.6-million advertised slots
+if cleanup falls behind. This experiment intentionally relies on best-effort
+cleanup, not a hard retained-object bound: it does not stop or slow creation on
+backlog, and can still exceed scheduling capacity or the main-etcd quota.
+Deletion also creates revisions; compaction and garbage collection must keep
+up for storage to be reclaimed. Increasing QPS or adding cleanup does not
+increase the 8-GiB etcd quota.
 
 The second wave uses the separate `cl2-secrets.yaml` manifest. It creates only
 Opaque Secrets with a fixed 128-byte synthetic payload, with no Deployment,
@@ -29,11 +58,10 @@ per driver (3,400 combined), with burst 100. This gives a nominal 30-minute
 creation schedule, not a hard runtime limit or a guarantee of successful writes.
 Neither wave's pacing caps HTTP retries.
 
-The Secret-only Job sets `--enable-exec-service=false`; its creation-only phase
-does not need CL2's exec service. The default exec service creates and deletes
-the shared `cluster-loader` namespace, which can cause collisions and stuck
-namespace termination across drivers. The Deployment wave's exec service
-configuration is unchanged.
+The H8 creation-only Jobs set `--enable-exec-service=false`; they do not need
+CL2's exec service. The default exec service creates and deletes the shared
+`cluster-loader` namespace, which can cause collisions and stuck namespace
+termination across drivers.
 
 The Secret creation step is named so CL2 logs/reports its execution time.
 Seats, Secret CREATE response rates, and Secret-shard storage usage should be

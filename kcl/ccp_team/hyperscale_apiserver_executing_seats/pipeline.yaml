@@ -247,6 +247,9 @@ stages:
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
+            -e 's/__CL2_RUN_ID__/$(RUN_ID)/g' \
+            -e 's/__CL2_WORKLOAD_NAMESPACES__/0/g' \
+            -e 's/__CL2_DEPLOYMENTS_PER_NAMESPACE__/400/g' \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
             -e 's/__CL2_QPS__/4000/g' \
@@ -620,6 +623,9 @@ stages:
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
+            -e 's/__CL2_RUN_ID__/$(RUN_ID)/g' \
+            -e 's/__CL2_WORKLOAD_NAMESPACES__/0/g' \
+            -e 's/__CL2_DEPLOYMENTS_PER_NAMESPACE__/400/g' \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
             -e 's/__CL2_QPS__/4000/g' \
@@ -993,11 +999,14 @@ stages:
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e "s/__CL2_SECRET_CREATE_QPS__/$throughput/g" \
+            -e 's/__CL2_RUN_ID__/$(RUN_ID)/g' \
+            -e 's/__CL2_WORKLOAD_NAMESPACES__/180/g' \
+            -e 's/__CL2_DEPLOYMENTS_PER_NAMESPACE__/5000/g' \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
             -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
-            -e 's/__CL2_PODS_PER_NODE__/28/g' \
+            -e 's/__CL2_PODS_PER_NODE__/50/g' \
             -e 's/__CL2_BIG_GROUP_SIZE__/1/g' \
             -e 's/__CL2_MEDIUM_GROUP_SIZE__/1/g' \
             -e 's/__CL2_SMALL_GROUP_SIZE__/1/g' \
@@ -1009,7 +1018,7 @@ stages:
           fi
         }
 
-        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
+        render_manifest cl2-deployments.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 500
         render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-rendered.yaml 850
       workingDirectory: $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats
       displayName: Render CL2 manifest
@@ -1101,6 +1110,28 @@ stages:
             echo "The delayed CL2 Job must have a distinct name or namespace." >&2
             exit 1
           fi
+          background_owner=$BASHPID
+          stop_background() {
+            local result=$?
+            if [ "$BASHPID" != "$background_owner" ]; then
+              return
+            fi
+            if kill -0 "$background_pid" 2>/dev/null; then
+              kill "$background_pid"
+            fi
+            wait "$background_pid"
+            local background_status=$?
+            if [ "$background_status" -ne 0 ] && [ "$background_status" -ne 143 ]; then
+              echo "##vso[task.logissue type=warning]CL2 background process exited with status $background_status; inspect its logs."
+            fi
+            exit "$result"
+          }
+          (
+            trap - EXIT
+            exec python3 -u "$(Pipeline.Workspace)/s/scripts/cleanup_running_deployments.py" --run-id "$(RUN_ID)" --delete-qps 4000
+          ) &
+          background_pid=$!
+          trap stop_background EXIT
 
           apply_job "$manifest_path" "$namespace" || exit 1
           wait_for_job "$job_name" "$namespace" &

@@ -8,7 +8,8 @@ RunClusterLoader2 = lambda \
     serviceConnection: str, \
     manifest: str, \
     delayedManifest: str = "", \
-    delaySeconds: int = 0 \
+    delaySeconds: int = 0, \
+    backgroundCommand: str = "" \
     -> steps.Step {
     assert delaySeconds >= 0, "delaySeconds must not be negative"
     assert delayedManifest or delaySeconds == 0, "delaySeconds requires delayedManifest"
@@ -62,6 +63,30 @@ fi
 """ if delayedManifest else """
 wait_for_job "$job_name" "$namespace"
 """
+    backgroundSetup = """
+background_owner=$BASHPID
+stop_background() {
+  local result=$?
+  if [ "$BASHPID" != "$background_owner" ]; then
+    return
+  fi
+  if kill -0 "$background_pid" 2>/dev/null; then
+    kill "$background_pid"
+  fi
+  wait "$background_pid"
+  local background_status=$?
+  if [ "$background_status" -ne 0 ] && [ "$background_status" -ne 143 ]; then
+    echo "##vso[task.logissue type=warning]CL2 background process exited with status $background_status; inspect its logs."
+  fi
+  exit "$result"
+}
+(
+  trap - EXIT
+  ${backgroundCommand}
+) &
+background_pid=$!
+trap stop_background EXIT
+""" if backgroundCommand else ""
     script = """
 set +eo pipefail
 
@@ -137,7 +162,7 @@ wait_for_job() (
 manifest_path="$(Pipeline.Workspace)/s/${manifest}"
 job_details="$(job_reference "$manifest_path")" || exit 1
 read -r job_name namespace <<< "$job_details"
-${delayedSetup}
+${delayedSetup}${backgroundSetup}
 apply_job "$manifest_path" "$namespace" || exit 1
 ${waitScript}
 """

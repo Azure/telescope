@@ -1,0 +1,160 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cl2-override
+  namespace: __CL2_NAMESPACE__
+data:
+  override.yaml: |
+    PODS_PER_NODE: __CL2_PODS_PER_NODE__
+    CL2_LOAD_TEST_THROUGHPUT: __CL2_LOAD_TEST_THROUGHPUT__
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cl2
+  namespace: __CL2_NAMESPACE__
+spec:
+  completions: __CL2_DRIVER_COUNT__
+  parallelism: __CL2_DRIVER_COUNT__
+  completionMode: Indexed
+  backoffLimitPerIndex: 0
+  template:
+    spec:
+      containers:
+      - name: cl2
+        image: ghcr.io/azure/clusterloader2:v20260220
+        args:
+        - '--provider=aks'
+        - '--nodes=__CL2_WORKLOAD_NODES__'
+        - '--run-from-cluster=true'
+        - '--enable-exec-service=false'
+        - '--v=2'
+        - '--testoverrides=/override/override.yaml'
+        - '--testconfig=testing/load/config-deployments.yaml'
+        - '--k8s-clients-number=500'
+        resources:
+          requests:
+            cpu: '6'
+            memory: '__CL2_MEMORY_REQUEST__'
+        volumeMounts:
+        - name: cl2-override
+          mountPath: /override
+        - name: cl2-testconfig
+          mountPath: /root/perf-tests/clusterloader2/testing/load/config-deployments.yaml
+          subPath: config.yaml
+        - name: cl2-testconfig
+          mountPath: /root/perf-tests/clusterloader2/testing/load/deployment.yaml
+          subPath: deployment.yaml
+      nodeSelector:
+        agentpool: cl2pool
+      restartPolicy: Never
+      serviceAccountName: cl2
+      tolerations:
+      - effect: NoSchedule
+        key: cl2pool
+        operator: Exists
+      volumes:
+      - name: cl2-override
+        configMap:
+          name: cl2-override
+      - name: cl2-testconfig
+        configMap:
+          name: cl2-testconfig
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cl2
+  namespace: __CL2_NAMESPACE__
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: __CL2_RBAC_NAME__
+rules:
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: __CL2_RBAC_NAME__
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: __CL2_RBAC_NAME__
+subjects:
+- kind: ServiceAccount
+  name: cl2
+  namespace: __CL2_NAMESPACE__
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cl2-testconfig
+  namespace: __CL2_NAMESPACE__
+data:
+  config.yaml: |
+    name: deployment-ingestion
+    namespace:
+      number: __CL2_WORKLOAD_NAMESPACES__
+      deleteStaleNamespaces: false
+      deleteAutomanagedNamespaces: false
+    tuningSets:
+    - name: DeploymentCreate
+      globalQPSLoad:
+        qps: __CL2_LOAD_TEST_THROUGHPUT__
+        burst: __CL2_BURST__
+    steps:
+    - name: Creating Deployments
+      phases:
+      - namespaceRange:
+          min: 1
+          max: __CL2_WORKLOAD_NAMESPACES__
+        replicasPerNamespace: __CL2_DEPLOYMENTS_PER_NAMESPACE__
+        tuningSet: DeploymentCreate
+        objectBundle:
+        - basename: load-deployment
+          objectTemplatePath: deployment.yaml
+  deployment.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: {{.Name}}
+      labels:
+        group: load
+        telescope-run: "__CL2_RUN_ID__"
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          name: {{.Name}}
+      template:
+        metadata:
+          labels:
+            name: {{.Name}}
+            group: load
+            telescope-run: "__CL2_RUN_ID__"
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+          - name: load
+            image: registry.k8s.io/pause:3.10
+            resources:
+              requests:
+                cpu: "5m"
+                memory: "20M"
+          tolerations:
+          - key: node.kubernetes.io/not-ready
+            operator: Exists
+            effect: NoExecute
+            tolerationSeconds: 900
+          - key: node.kubernetes.io/unreachable
+            operator: Exists
+            effect: NoExecute
+            tolerationSeconds: 900
+          - key: kubernetes.io/arch
+            operator: Equal
+            value: arm64
+            effect: NoSchedule

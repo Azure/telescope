@@ -93,15 +93,16 @@ class TestStaggeredCl2(unittest.TestCase):
         render = next(step for step in self.steps(tier) if step.get("displayName") == "Render CL2 manifest")
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
-            for name in ("cl2.yaml", "cl2-secrets.yaml"):
+            for name in ("cl2.yaml", "cl2-secrets.yaml", "cl2-deployments.yaml"):
                 shutil.copyfile(SCENARIO / name, workspace / name)
-            subprocess.run(["bash"], input=render["bash"], text=True, cwd=directory, check=True)
+            script = render["bash"].replace("$(RUN_ID)", "test-run")
+            subprocess.run(["bash"], input=script, text=True, cwd=directory, check=True)
             return [
                 list(yaml.safe_load_all(path.read_text()))
                 for path in sorted(workspace.glob("*-rendered.yaml"))
             ]
 
-    def run_jobs(self, tier="H8", first="Complete", second="Complete", second_apply_fails=False):
+    def run_jobs(self, tier="H8", first="Complete", second="Complete", second_apply_fails=False, background_exit=None):
         step = next(step for step in self.steps(tier) if step.get("displayName") == "Run cluster loader 2")
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
@@ -121,6 +122,12 @@ class TestStaggeredCl2(unittest.TestCase):
                 "secondApplyFails": second_apply_fails,
             }))
             script = step["inputs"]["inlineScript"].replace("$(Pipeline.Workspace)", directory)
+            script = re.sub(
+                r'exec python3 -u [^\n]+cleanup_running_deployments.py[^\n]+',
+                'exec /usr/bin/python3 -c "import signal; signal.pause()"'
+                if background_exit is None else f"exit {background_exit}",
+                script,
+            )
             result = subprocess.run(
                 ["bash"],
                 input=script,
@@ -153,6 +160,12 @@ class TestStaggeredCl2(unittest.TestCase):
         self.assertIn(["condition", "clusterloader2", "Complete"], events)
         self.assertIn(["condition", "clusterloader2-second", "Failed"], events)
 
+    def test_best_effort_cleanup_failure_warns_without_overriding_job_results(self):
+        result, events = self.run_jobs(background_exit=7)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("background process exited with status 7", result.stdout)
+        self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
+
     def test_failed_second_launch_still_waits_for_first_wave(self):
         result, events = self.run_jobs(first="after-second", second_apply_fails=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -169,7 +182,7 @@ class TestStaggeredCl2(unittest.TestCase):
                     ["apply", "clusterloader2", 140],
                 ])
 
-    def test_rendered_waves_are_isolated_and_fit_provisioned_pod_capacity(self):
+    def test_rendered_waves_are_isolated_with_explicit_best_effort_cleanup(self):
         create_kwok = next(step for step in self.steps("H8") if step.get("displayName") == "Create KWOK Nodes")["inputs"]["inlineScript"]
         kwok_nodes = int(re.search(r"--node-count\s+(\d+)", create_kwok).group(1))
         pod_slots = int(re.search(r"--node-pods\s+(\d+)", create_kwok).group(1))
@@ -197,19 +210,40 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
-                self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
+                self.assertIn("--enable-exec-service=false", args)
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
-                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 400)
-                self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
+                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 500)
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
-                load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-                self.assertEqual(load_pods, 503460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
-                total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
+                load_pods = (workload_nodes // 100) * pods_per_namespace
+                self.assertEqual(load_pods, 900000)
+                self.assertEqual(load_pods / values["CL2_LOAD_TEST_THROUGHPUT"], 30 * 60)
+                total_pods += job["spec"]["parallelism"] * load_pods
+                configmap = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-testconfig")
+                config = yaml.safe_load(configmap["data"]["config.yaml"])
+                self.assertFalse(config["namespace"]["deleteAutomanagedNamespaces"])
+                self.assertFalse(config["namespace"]["deleteStaleNamespaces"])
+                self.assertEqual(len(config["steps"]), 1)
+                step = config["steps"][0]
+                self.assertNotIn("module", step)
+                self.assertNotIn("measurements", step)
+                phase = step["phases"][0]
+                self.assertEqual(phase["namespaceRange"], {"min": 1, "max": 180})
+                self.assertEqual(config["namespace"]["number"], 180)
+                self.assertEqual(phase["replicasPerNamespace"] * config["namespace"]["number"], load_pods)
+                tuning = next(item for item in config["tuningSets"] if item["name"] == phase["tuningSet"])
+                self.assertEqual(tuning["globalQPSLoad"]["qps"], values["CL2_LOAD_TEST_THROUGHPUT"])
+                deployment = yaml.safe_load(configmap["data"]["deployment.yaml"].replace("{{.Name}}", "load-1"))
+                self.assertEqual(deployment["spec"]["replicas"], 1)
+                for metadata in (deployment["metadata"], deployment["spec"]["template"]["metadata"]):
+                    self.assertEqual(metadata["labels"]["telescope-run"], "test-run")
         self.assertEqual(driver_counts, [8, 4])
         self.assertTrue(scoped_names[0].isdisjoint(scoped_names[1]))
-        self.assertLess(total_pods, kwok_nodes * pod_slots)
+        # This opt-in churn experiment exceeds capacity unless best-effort cleanup keeps up.
+        self.assertGreater(total_pods, kwok_nodes * pod_slots)
+        run_script = next(step for step in self.steps("H8") if step.get("displayName") == "Run cluster loader 2")["inputs"]["inlineScript"]
+        self.assertIn('cleanup_running_deployments.py" --run-id "$(RUN_ID)" --delete-qps 4000', run_script)
+        self.assertIn("trap stop_background EXIT", run_script)
         runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
         runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
         self.assertGreaterEqual(runner_nodes, sum(driver_counts))
@@ -280,6 +314,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertNotIn("secret.yaml", configmap["data"])
                 overrides = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 self.assertEqual(yaml.safe_load(overrides["data"]["override.yaml"])["CL2_LOAD_TEST_THROUGHPUT"], 750)
+                self.assertNotIn("cleanup_running_deployments.py", next(step for step in self.steps(tier) if step.get("displayName") == "Run cluster loader 2")["inputs"]["inlineScript"])
 
 
 if __name__ == "__main__":
