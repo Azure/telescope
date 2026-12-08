@@ -540,24 +540,20 @@ GPU_READY_SECONDS=0
 VLLM_READY_SECONDS=$AIMANAGER_READY_SECONDS
 MODEL_LOAD_SECONDS=""
 
-AIMANAGER_ENDPOINT=$(az aimanager namespace list-accesskeys \\
+set +x
+AIMANAGER_KEYS_JSON=$(az aimanager namespace list-accesskeys \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --aimanager "${AIMANAGER_NAME}" \\
   --name "${AIMANAGER_NAMESPACE}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
-  --query endpoint -o tsv)
-
-AIMANAGER_API_KEY=$(az aimanager namespace list-accesskeys \\
-  --resource-group "${RESOURCE_GROUP_AIM}" \\
-  --aimanager "${AIMANAGER_NAME}" \\
-  --name "${AIMANAGER_NAMESPACE}" \\
-  --subscription "${SUBSCRIPTION_ID}" \\
-  --query primaryKey -o tsv)
-
+  -o json)
+AIMANAGER_ENDPOINT=$(echo "$AIMANAGER_KEYS_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("endpoint",""))')
+AIMANAGER_API_KEY=$(echo "$AIMANAGER_KEYS_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("primaryKey",""))')
 if [ -z "$AIMANAGER_ENDPOINT" ] || [ -z "$AIMANAGER_API_KEY" ]; then
   echo "AI Manager endpoint or key is empty."
   exit 1
 fi
+set -x
 
 cat > /tmp/startup-metrics.json <<EOF
 {}
@@ -565,7 +561,8 @@ EOF
 
 START_SECONDS=$(date +%s)
 
-cat <<'EOF' | kubectl apply -f -
+set +x
+cat <<EOF | kubectl apply -f -
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -626,13 +623,57 @@ spec:
             fi
           done
 EOF
+set -x
 
-kubectl wait --for=condition=complete job/vllm-bench --namespace="${NAMESPACE}" --timeout=120m
+MAX_WAIT_SECONDS=$((120 * 60))
+SLEEP_SECONDS=30
+ELAPSED_SECONDS=0
+while true; do
+  BENCH_JOB_JSON=$(kubectl get job/vllm-bench --namespace="${NAMESPACE}" -o json)
+  SUCCEEDED=$(echo "$BENCH_JOB_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",{}).get("succeeded",0) or 0)')
+  FAILED=$(echo "$BENCH_JOB_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",{}).get("failed",0) or 0)')
+  ACTIVE=$(echo "$BENCH_JOB_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",{}).get("active",0) or 0)')
+  echo "vllm-bench status: active=$ACTIVE succeeded=$SUCCEEDED failed=$FAILED elapsed=$ELAPSED_SECONDS sec"
+
+  if [ "$SUCCEEDED" -ge 1 ]; then
+    break
+  fi
+
+  if [ "$FAILED" -ge 1 ]; then
+    echo "vllm-bench job failed before completion."
+    kubectl get job/vllm-bench --namespace="${NAMESPACE}" -o yaml || true
+    kubectl get pods --namespace="${NAMESPACE}" -l job-name=vllm-bench -o wide || true
+    for P in $(kubectl get pods --namespace="${NAMESPACE}" -l job-name=vllm-bench -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl describe pod --namespace="${NAMESPACE}" "$P" || true
+      kubectl logs --namespace="${NAMESPACE}" "$P" --all-containers=true --tail=500 || true
+    done
+    exit 1
+  fi
+
+  if [ "$ELAPSED_SECONDS" -ge "$MAX_WAIT_SECONDS" ]; then
+    echo "Timed out waiting for vllm-bench to complete."
+    kubectl get job/vllm-bench --namespace="${NAMESPACE}" -o yaml || true
+    kubectl get pods --namespace="${NAMESPACE}" -l job-name=vllm-bench -o wide || true
+    for P in $(kubectl get pods --namespace="${NAMESPACE}" -l job-name=vllm-bench -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl describe pod --namespace="${NAMESPACE}" "$P" || true
+      kubectl logs --namespace="${NAMESPACE}" "$P" --all-containers=true --tail=500 || true
+    done
+    exit 1
+  fi
+
+  sleep "$SLEEP_SECONDS"
+  ELAPSED_SECONDS=$((ELAPSED_SECONDS + SLEEP_SECONDS))
+done
 
 END_SECONDS=$(date +%s)
 DURATION_SECONDS=$((END_SECONDS - START_SECONDS))
 
 BENCH_POD=$(kubectl get pod --namespace="${NAMESPACE}" -l job-name=vllm-bench -o jsonpath='{.items[0].metadata.name}')
+if [ -z "$BENCH_POD" ]; then
+  echo "No pod found for completed vllm-bench job."
+  kubectl get pods --namespace="${NAMESPACE}" -l job-name=vllm-bench -o wide || true
+  exit 1
+fi
 kubectl logs --namespace="${NAMESPACE}" "$BENCH_POD" > /tmp/vllm-bench.log
 python3 kcl/gpu_cost_benchmark/scripts/parse_bench_results.py \\
   --log-file /tmp/vllm-bench.log \\
