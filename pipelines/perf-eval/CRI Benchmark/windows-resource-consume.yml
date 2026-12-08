@@ -10,6 +10,12 @@ schedules:
         - main
     always: true
 
+parameters:
+  - name: runHighLoad
+    type: boolean
+    default: false
+    displayName: Run high-load (n10-p1100-memory)
+
 variables:
   SCENARIO_TYPE: perf-eval
   SCENARIO_NAME: windows-resource-consume
