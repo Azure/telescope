@@ -316,37 +316,37 @@ spec:
               --save-result \\
               --result-filename "$CASE_RESULT" \
               >"$CASE_STDOUT_LOG" 2>"$CASE_STDERR_LOG"
-              CASE_EXIT_CODE=$?
-              set -e
-              echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
-              if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
-                cat "$CASE_RESULT"
-              else
-                echo "vllm bench failed for \${CASE_NAME} with exit code $CASE_EXIT_CODE; printing logs for diagnosis."
-                if [ -s "$CASE_STDOUT_LOG" ]; then
-                  echo "__VLLM_CASE_STDOUT_BEGIN__ \${CASE_NAME}"
-                  cat "$CASE_STDOUT_LOG"
-                  echo "__VLLM_CASE_STDOUT_END__ \${CASE_NAME}"
-                else
-                  echo "No stdout captured for \${CASE_NAME}."
-                fi
-                if [ -s "$CASE_STDERR_LOG" ]; then
-                  echo "__VLLM_CASE_STDERR_BEGIN__ \${CASE_NAME}"
-                  cat "$CASE_STDERR_LOG"
-                  echo "__VLLM_CASE_STDERR_END__ \${CASE_NAME}"
-                else
-                  echo "No stderr captured for \${CASE_NAME}."
-                fi
-                CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
-                SAFE_CASE_EXIT_CODE=\${CASE_EXIT_CODE:-1}
-                SAFE_CASE_DURATION_SECONDS=\${CASE_DURATION_SECONDS:-0}
-                SAFE_CASE_NUM_PROMPTS=\${CASE_NUM_PROMPTS:-0}
-                SAFE_CASE_RPS=\${CASE_RPS:-0}
-                printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null,"stdout_log":"%s","stderr_log":"%s"}\\n' \
-                  "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS" "$CASE_STDOUT_LOG" "$CASE_STDERR_LOG"
-              fi
-              printf '\\n__VLLM_CASE_JSON_END__\\n' 
+            CASE_EXIT_CODE=$?
+            set -e
+            echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
+            if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+              cat "$CASE_RESULT"
+            else
+              CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+              SAFE_CASE_EXIT_CODE=\${CASE_EXIT_CODE:-1}
+              SAFE_CASE_DURATION_SECONDS=\${CASE_DURATION_SECONDS:-0}
+              SAFE_CASE_NUM_PROMPTS=\${CASE_NUM_PROMPTS:-0}
+              SAFE_CASE_RPS=\${CASE_RPS:-0}
+              printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null,"stdout_log":"%s","stderr_log":"%s"}\\n' \
+                "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS" "$CASE_STDOUT_LOG" "$CASE_STDERR_LOG"
+            fi
+            printf '\\n__VLLM_CASE_JSON_END__\\n'
             if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+              echo "vllm bench failed for \${CASE_NAME} with exit code $CASE_EXIT_CODE; printing stderr/stdout tails for diagnosis."
+              if [ -s "$CASE_STDERR_LOG" ]; then
+                echo "__VLLM_CASE_STDERR_BEGIN__ \${CASE_NAME}"
+                tail -n 200 "$CASE_STDERR_LOG"
+                echo "__VLLM_CASE_STDERR_END__ \${CASE_NAME}"
+              else
+                echo "No stderr captured for \${CASE_NAME}."
+              fi
+              if [ -s "$CASE_STDOUT_LOG" ]; then
+                echo "__VLLM_CASE_STDOUT_BEGIN__ \${CASE_NAME}"
+                tail -n 120 "$CASE_STDOUT_LOG"
+                echo "__VLLM_CASE_STDOUT_END__ \${CASE_NAME}"
+              else
+                echo "No stdout captured for \${CASE_NAME}."
+              fi
               echo "Stopping RPS sweep after \${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
               break
             fi
@@ -686,37 +686,37 @@ spec:
               --save-result \\
               --result-filename "$CASE_RESULT" \
               >"$CASE_STDOUT_LOG" 2>"$CASE_STDERR_LOG"
-              CASE_EXIT_CODE=$?
-              set -e
-              echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
-              if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
-                cat "$CASE_RESULT"
-              else
-                echo "vllm bench failed for \${CASE_NAME} with exit code $CASE_EXIT_CODE; printing logs for diagnosis."
-                if [ -s "$CASE_STDOUT_LOG" ]; then
-                  echo "__VLLM_CASE_STDOUT_BEGIN__ \${CASE_NAME}"
-                  cat "$CASE_STDOUT_LOG"
-                  echo "__VLLM_CASE_STDOUT_END__ \${CASE_NAME}"
-                else
-                  echo "No stdout captured for \${CASE_NAME}."
-                fi
-                if [ -s "$CASE_STDERR_LOG" ]; then
-                  echo "__VLLM_CASE_STDERR_BEGIN__ \${CASE_NAME}"
-                  cat "$CASE_STDERR_LOG"
-                  echo "__VLLM_CASE_STDERR_END__ \${CASE_NAME}"
-                else
-                  echo "No stderr captured for \${CASE_NAME}."
-                fi
-                CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
-                SAFE_CASE_EXIT_CODE=\${CASE_EXIT_CODE:-1}
-                SAFE_CASE_DURATION_SECONDS=\${CASE_DURATION_SECONDS:-0}
-                SAFE_CASE_NUM_PROMPTS=\${CASE_NUM_PROMPTS:-0}
-                SAFE_CASE_RPS=\${CASE_RPS:-0}
-                printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null,"stdout_log":"%s","stderr_log":"%s"}\\n' \
-                  "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS" "$CASE_STDOUT_LOG" "$CASE_STDERR_LOG"
-              fi
-              printf '\\n__VLLM_CASE_JSON_END__\\n' 
+            CASE_EXIT_CODE=$?
+            set -e
+            echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
+            if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
+              cat "$CASE_RESULT"
+            else
+              CASE_DURATION_SECONDS=$(($(date +%s) - CASE_START_SECONDS))
+              SAFE_CASE_EXIT_CODE=\${CASE_EXIT_CODE:-1}
+              SAFE_CASE_DURATION_SECONDS=\${CASE_DURATION_SECONDS:-0}
+              SAFE_CASE_NUM_PROMPTS=\${CASE_NUM_PROMPTS:-0}
+              SAFE_CASE_RPS=\${CASE_RPS:-0}
+              printf '{"error":"benchmark_failed_or_timeout","exit_code":%s,"duration":%s,"completed":0,"failed":%s,"request_rate":%s,"request_throughput":0,"p99_ttft_ms":null,"stdout_log":"%s","stderr_log":"%s"}\\n' \
+                "$SAFE_CASE_EXIT_CODE" "$SAFE_CASE_DURATION_SECONDS" "$SAFE_CASE_NUM_PROMPTS" "$SAFE_CASE_RPS" "$CASE_STDOUT_LOG" "$CASE_STDERR_LOG"
+            fi
+            printf '\\n__VLLM_CASE_JSON_END__\\n'
             if [ "$CASE_EXIT_CODE" -ne 0 ]; then
+              echo "vllm bench failed for \${CASE_NAME} with exit code $CASE_EXIT_CODE; printing stderr/stdout tails for diagnosis."
+              if [ -s "$CASE_STDERR_LOG" ]; then
+                echo "__VLLM_CASE_STDERR_BEGIN__ \${CASE_NAME}"
+                tail -n 200 "$CASE_STDERR_LOG"
+                echo "__VLLM_CASE_STDERR_END__ \${CASE_NAME}"
+              else
+                echo "No stderr captured for \${CASE_NAME}."
+              fi
+              if [ -s "$CASE_STDOUT_LOG" ]; then
+                echo "__VLLM_CASE_STDOUT_BEGIN__ \${CASE_NAME}"
+                tail -n 120 "$CASE_STDOUT_LOG"
+                echo "__VLLM_CASE_STDOUT_END__ \${CASE_NAME}"
+              else
+                echo "No stdout captured for \${CASE_NAME}."
+              fi
               echo "Stopping RPS sweep after \${CASE_NAME}; benchmark failed or timed out with exit code $CASE_EXIT_CODE."
               break
             fi
