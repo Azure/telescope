@@ -135,7 +135,7 @@ class TestStaggeredCl2(unittest.TestCase):
             )
             return result, json.loads(state_path.read_text())["events"]
 
-    def test_second_wave_launches_forty_five_minutes_after_start_for_either_first_outcome(self):
+    def test_second_wave_launches_thirty_minutes_after_start_for_either_first_outcome(self):
         for condition, expected_status in (("Complete", 0), ("Failed", 1)):
             with self.subTest(first=condition):
                 result, events = self.run_jobs(first=condition)
@@ -143,7 +143,7 @@ class TestStaggeredCl2(unittest.TestCase):
                 launches = [event for event in events if event[0] == "apply"]
                 self.assertEqual(launches, [
                     ["apply", "clusterloader2", 140],
-                    ["apply", "clusterloader2-second", 2800],
+                    ["apply", "clusterloader2-second", 1900],
                 ])
                 self.assertIn(["condition", "clusterloader2-second", "Complete"], events)
 
@@ -197,6 +197,8 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
+                self.assertEqual(job["spec"]["backoffLimitPerIndex"], 0)
+                self.assertEqual(job["spec"]["template"]["spec"]["restartPolicy"], "Never")
                 self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
@@ -223,10 +225,11 @@ class TestStaggeredCl2(unittest.TestCase):
         job = next(item for item in documents if item["kind"] == "Job")
         self.assertEqual(job["metadata"]["namespace"], "clusterloader2-second")
         self.assertEqual(job["spec"]["completionMode"], "Indexed")
-        self.assertEqual(job["spec"]["backoffLimitPerIndex"], 0)
+        self.assertEqual(job["spec"]["backoffLimitPerIndex"], 10)
         self.assertNotIn("backoffLimit", job["spec"])
         self.assertNotIn("maxFailedIndexes", job["spec"])
         pod = job["spec"]["template"]["spec"]
+        self.assertEqual(pod["restartPolicy"], "Never")
         container = pod["containers"][0]
         self.assertEqual(
             [arg for arg in container["args"] if arg.startswith("--enable-exec-service=")],

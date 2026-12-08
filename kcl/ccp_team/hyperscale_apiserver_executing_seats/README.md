@@ -6,7 +6,7 @@ parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The initial indexed CL2 Job runs eight drivers in `clusterloader2`. A second
-indexed Job runs four drivers in `clusterloader2-second`, scheduled 45 minutes
+indexed Job runs four drivers in `clusterloader2-second`, scheduled 30 minutes
 after the first Job's Kubernetes `status.startTime`. Both waves use the same
 runner pool, with 6 CPU and 32 GiB requested per driver.
 
@@ -34,6 +34,14 @@ does not need CL2's exec service. The default exec service creates and deletes
 the shared `cluster-loader` namespace, which can cause collisions and stuck
 namespace termination across drivers. The Deployment wave's exec service
 configuration is unchanged.
+
+Each Secret driver index permits up to 10 retries after its initial failed
+attempt, using replacement Pods with Kubernetes Job backoff. Successful indexes
+are not rerun. `restartPolicy: Never` preserves each attempt's logs in its own
+Pod. Every retry starts CL2 afresh with new workload namespaces; it does not
+resume the previous attempt. Previously created namespaces and Secrets remain,
+so retries can increase storage beyond the initial target. Deployment drivers
+retain their no-retry policy.
 
 The Secret creation step is named so CL2 logs/reports its execution time.
 Seats, Secret CREATE response rates, and Secret-shard storage usage should be

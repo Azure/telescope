@@ -213,7 +213,7 @@ render_manifest cl2-secrets.yaml 4 clusterloader2-second cl2-second cl2-second-r
                 const.DEFAULT_SERVICE_CONNECTION,
                 manifest = "${cl2Directory}/cl2-rendered.yaml",
                 delayedManifest = "${cl2Directory}/cl2-second-rendered.yaml" if size == "H8" else "",
-                delaySeconds = 2700 if size == "H8" else 0),
+                delaySeconds = 1800 if size == "H8" else 0),
             k8s.PrintCl2PodLogs(
                 const.DEFAULT_SERVICE_CONNECTION,
                 "clusterloader2"),
