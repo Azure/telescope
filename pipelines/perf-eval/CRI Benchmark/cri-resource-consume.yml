@@ -11,10 +11,10 @@ schedules:
     always: true
 
 parameters:
-- name: runHighLoad
-  type: boolean
-  default: false
-  displayName: Run high-load (n10-p1100-memory)
+  - name: runHighLoad
+    type: boolean
+    default: false
+    displayName: Run high-load (n10-p1100-memory)
 
 variables:
   SCENARIO_TYPE: perf-eval
@@ -83,7 +83,6 @@ stages:
               pod_startup_latency_threshold: 25s
               k8s_os_disk_type: Managed
               scrape_kubelets: True
-            ${{ if eq(parameters.runHighLoad, true) }}:
               n10-p1100-memory-managed:
                 node_count: 10
                 max_pods: 110
@@ -94,7 +93,6 @@ stages:
                 pod_startup_latency_threshold: 25s
                 k8s_os_disk_type: Managed
                 scrape_kubelets: True
-            ${{ if eq(parameters.runHighLoad, true) }}:
               n10-p2500-memory-ephemeral:
                 node_count: 10
                 max_pods: 250
