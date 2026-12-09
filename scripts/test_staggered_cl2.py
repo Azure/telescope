@@ -217,10 +217,10 @@ class TestStaggeredCl2(unittest.TestCase):
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_kperf_creates_secrets_for_one_hour_without_retries(self):
+    def test_kperf_creates_secrets_for_thirty_minutes_without_retries(self):
         config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
-        self.assertEqual(config["rate"], 4000)
-        self.assertEqual(config["duration"], 3600)
+        self.assertEqual(config["rate"], 3800)
+        self.assertEqual(config["duration"], 1800)
         self.assertEqual(config["total"], 0)
         self.assertEqual(config["maxRetries"], 0)
         self.assertEqual(len(config["requests"]), 1)

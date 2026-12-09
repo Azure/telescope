@@ -24,9 +24,9 @@ DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
 enough main-etcd space for the larger Deployment and ReplicaSet workload.
 
 The `kperf-secrets.yaml` load profile schedules Opaque Secret CREATEs at
-4,000 attempts/second for 3,600 seconds, with a 128-byte payload, 100 connections,
+3,800 attempts/second for 1,800 seconds, with a 128-byte payload, 100 connections,
 4,000 request workers and `maxRetries: 0`. Failed requests are recorded, not
-retried; 4,000 successful writes/second is not guaranteed. Unlike
+retried; 3,800 successful writes/second is not guaranteed. Unlike
 `runkperf data secret add`, this runner continuously schedules requests without
 waiting for a whole batch to finish.
 
@@ -58,10 +58,10 @@ FlowSchema or PriorityLevelConfiguration is installed.
 
 kperf does not create CL2's shared exec-service namespace. The Deployment wave's
 exec service is unchanged. The kperf Job has no retries (`backoffLimit: 0`,
-`restartPolicy: Never`) and a 3,900-second deadline including startup and drain.
+`restartPolicy: Never`) and a 2,100-second deadline including startup and drain.
 
-The one-hour duration controls scheduling; in-flight requests can take longer
-to finish. Up to 14.4 million Secrets can be retained, and the Secret shard can
+The 30-minute duration controls scheduling; in-flight requests can take longer
+to finish. Up to 6.84 million Secrets can be retained, and the Secret shard can
 exhaust its quota. No Secret data is automatically deleted. Results are
 published in `runner.log` with Job status as the `kperf-secrets` pipeline artifact;
 request errors are recorded
