@@ -18,19 +18,19 @@ H8 adds one dedicated `Standard_D8ds_v4` node in `kperfpool`, tainted
 `kperf=true:NoSchedule`. The kperf Job selects this pool and tolerates its taint;
 CL2 drivers remain on `cl2pool`. H2/H4 do not provision the kperf pool.
 
-The initial wave explicitly sizes its workload for 18,000 nodes at 30 pods/node,
-not the provisioned 22,000. Each driver targets 539,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,350 seconds.
-The eight drivers target 4,315,680 initial load Deployments in total.
+The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
+not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
+400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
+The eight drivers target 4,027,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
 DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
 enough main-etcd space for the larger Deployment and ReplicaSet workload.
 
 The `kperf-secrets.yaml` load profile schedules Opaque Secret CREATEs at
-3,800 attempts/second for 1,800 seconds, with a 128-byte payload, 100 connections,
+3,600 attempts/second for 1,800 seconds, with a 128-byte payload, 100 connections,
 4,000 request workers and `maxRetries: 0`. Failed requests are recorded, not
-retried; 3,800 successful writes/second is not guaranteed. Unlike
+retried; 3,600 successful writes/second is not guaranteed. Unlike
 `runkperf data secret add`, this runner continuously schedules requests without
 waiting for a whole batch to finish.
 
@@ -65,7 +65,7 @@ exec service is unchanged. The kperf Job has no retries (`backoffLimit: 0`,
 `restartPolicy: Never`) and a 2,100-second deadline including startup and drain.
 
 The 30-minute duration controls scheduling; in-flight requests can take longer
-to finish. Up to 6.84 million Secrets can be retained, and the Secret shard can
+to finish. Up to 6.48 million Secrets can be retained, and the Secret shard can
 exhaust its quota. No Secret data is automatically deleted. Results are
 published in `runner.log` with Job status as the `kperf-secrets` pipeline artifact;
 request errors are recorded

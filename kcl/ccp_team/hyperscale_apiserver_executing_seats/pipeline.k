@@ -42,7 +42,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "96Gi"
         qps = 350
         burst = 100
-        podsPerNode = 30
+        podsPerNode = 28
         workloadNodes = 18000
     }
 }

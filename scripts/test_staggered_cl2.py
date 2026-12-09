@@ -205,8 +205,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
-                self.assertEqual(load_pods, 539460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 22 * 60 + 30)
+                self.assertEqual(load_pods, 503460)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8])
         self.assertLess(total_pods, kwok_nodes * pod_slots)
@@ -221,7 +221,7 @@ class TestStaggeredCl2(unittest.TestCase):
 
     def test_kperf_creates_secrets_for_thirty_minutes_without_retries(self):
         config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
-        self.assertEqual(config["rate"], 3800)
+        self.assertEqual(config["rate"], 3600)
         self.assertEqual(config["duration"], 1800)
         self.assertEqual(config["total"], 0)
         self.assertEqual(config["maxRetries"], 0)
