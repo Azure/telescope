@@ -15,8 +15,8 @@ RESOURCE_GROUP_AIM = "aimgr-$(Build.BuildId)"
 CLUSTER_AIM = "ai-aimanager-bench"
 AIMANAGER_NAME = "aimgr-bench"
 AIMANAGER_NAMESPACE = "bench"
-AIMANAGER_DEPLOYMENT = "qwen25-7b"
-AIMANAGER_MODEL_ID = "Qwen/Qwen2.5-7B-Instruct"
+AIMANAGER_DEPLOYMENT = "qwen35-9b"
+AIMANAGER_MODEL_ID = "Qwen/Qwen3.5-9B"
 
 NAMESPACE = "vllm-benchmark"
 
@@ -677,7 +677,8 @@ spec:
               --backend openai-chat \\
               --base-url "$OPENAI_BASE_URL" \\
               --endpoint /chat/completions \\
-              --model ${AIMANAGER_MODEL_ID} \\
+              --model ${AIMANAGER_DEPLOYMENT} \\
+              --tokenizer ${AIMANAGER_MODEL_ID} \\
               --dataset-name random \\
               --random-input-len "$CASE_INPUT_TOKENS" \\
               --random-output-len "$CASE_OUTPUT_TOKENS" \\
@@ -822,7 +823,7 @@ python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \\
   --run-id "$(RUN_ID)" \\
   --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \\
   --pipeline-name "$(Build.DefinitionName)" \\
-  --scenario "aimanager-qwen25-7b-cost-efficiency-rps-sweep" \\
+  --scenario "aimanager-qwen35-9b-cost-efficiency-rps-sweep" \\
   --runtime "vllm" \\
   --serving-mode "aimanager" \\
   --output /tmp/run-result.json
@@ -885,7 +886,7 @@ output = ap.Pipeline {
             displayName = "AI Manager benchmark"
             jobs = [job.Job {
                 job = "aimanager_qwen35_9b"
-                displayName = "AI Manager: Qwen2.5 7B benchmark"
+                displayName = "AI Manager: Qwen3.5 9B benchmark"
                 timeoutInMinutes = 300
 
                 steps = [
@@ -897,7 +898,7 @@ output = ap.Pipeline {
                         RESOURCE_GROUP_AIM,
                         LOCATION,
                         SUBSCRIPTION_ID,
-                        tags = "scenario=aimanager-vllm-qwen25-7b"),
+                        tags = "scenario=aimanager-vllm-qwen35-9b"),
                     azure.AzCli(
                         SERVICE_CONNECTION,
                         "Create standard AKS cluster and attach AI Manager",

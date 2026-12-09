@@ -482,7 +482,7 @@ stages:
   displayName: AI Manager benchmark
   jobs:
   - job: aimanager_qwen35_9b
-    displayName: 'AI Manager: Qwen2.5 7B benchmark'
+    displayName: 'AI Manager: Qwen3.5 9B benchmark'
     timeoutInMinutes: 300
     steps:
     - bash: |
@@ -521,7 +521,7 @@ stages:
             --name "aimgr-$(Build.BuildId)" \
             --location "australiaeast" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-          --tags scenario=aimanager-vllm-qwen25-7b
+          --tags scenario=aimanager-vllm-qwen35-9b
       displayName: Create resource group in australiaeast (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
     - task: AzureCLI@2
       inputs:
@@ -660,16 +660,16 @@ stages:
           AIMANAGER_MODEL_RESOURCE_ID=$(az aimanager model list \
             --location "australiaeast" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-            --query "[?properties.modelId=='Qwen/Qwen2.5-7B-Instruct'] | [0].id" -o tsv)
+            --query "[?properties.modelId=='Qwen/Qwen3.5-9B'] | [0].id" -o tsv)
 
           if [ -z "$AIMANAGER_MODEL_RESOURCE_ID" ]; then
-            echo "Failed to resolve AI Manager catalog model resource ID for modelId=Qwen/Qwen2.5-7B-Instruct in australiaeast."
+            echo "Failed to resolve AI Manager catalog model resource ID for modelId=Qwen/Qwen3.5-9B in australiaeast."
             az aimanager model list --location "australiaeast" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --query "[].properties.modelId" -o tsv | head -n 50 || true
             exit 1
           fi
 
           az aimanager namespace modeldeployment create \
-            --name "qwen25-7b" \
+            --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
             --aimanager "aimgr-bench" \
             --namespace "bench" \
@@ -679,7 +679,7 @@ stages:
             --replicas 1
 
           az aimanager namespace modeldeployment wait \
-            --name "qwen25-7b" \
+            --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
             --aimanager "aimgr-bench" \
             --namespace "bench" \
@@ -689,14 +689,14 @@ stages:
             --timeout 7200
 
           CURRENT_REPLICAS=$(az aimanager namespace modeldeployment show \
-            --name "qwen25-7b" \
+            --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
             --aimanager "aimgr-bench" \
             --namespace "bench" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
             --query properties.status.currentReplicas -o tsv)
           DESIRED_REPLICAS=$(az aimanager namespace modeldeployment show \
-            --name "qwen25-7b" \
+            --name "qwen35-9b" \
             --resource-group "aimgr-$(Build.BuildId)" \
             --aimanager "aimgr-bench" \
             --namespace "bench" \
@@ -712,7 +712,7 @@ stages:
           if [ "$CURRENT_REPLICAS" -lt 1 ] || [ "$DESIRED_REPLICAS" -lt 1 ]; then
             echo "AI Manager model deployment did not become ready (currentReplicas=$CURRENT_REPLICAS desiredReplicas=$DESIRED_REPLICAS)."
             az aimanager namespace modeldeployment show \
-              --name "qwen25-7b" \
+              --name "qwen35-9b" \
               --resource-group "aimgr-$(Build.BuildId)" \
               --aimanager "aimgr-bench" \
               --namespace "bench" \
@@ -807,7 +807,8 @@ stages:
                         --backend openai-chat \
                         --base-url "$OPENAI_BASE_URL" \
                         --endpoint /chat/completions \
-                        --model Qwen/Qwen2.5-7B-Instruct \
+                        --model qwen35-9b \
+                        --tokenizer Qwen/Qwen3.5-9B \
                         --dataset-name random \
                         --random-input-len "$CASE_INPUT_TOKENS" \
                         --random-output-len "$CASE_OUTPUT_TOKENS" \
@@ -945,14 +946,14 @@ stages:
             --hourly-cost "6.98" \
             --location "australiaeast" \
             --cluster "aimgr-bench" \
-            --model "Qwen/Qwen2.5-7B-Instruct" \
+            --model "Qwen/Qwen3.5-9B" \
             --gpu-vm-size "Standard_NC40ads_H100_v5" \
             --target-duration-seconds 60 \
             --timestamp "$TIMESTAMP" \
             --run-id "$(RUN_ID)" \
             --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
             --pipeline-name "$(Build.DefinitionName)" \
-            --scenario "aimanager-qwen25-7b-cost-efficiency-rps-sweep" \
+            --scenario "aimanager-qwen35-9b-cost-efficiency-rps-sweep" \
             --runtime "vllm" \
             --serving-mode "aimanager" \
             --output /tmp/run-result.json
