@@ -24,6 +24,9 @@ GPU_POOL = "gpupool"
 GPU_VM_SIZE = "Standard_NC40ads_H100_v5"
 GPU_NODE_COUNT = 1
 GPU_NODE_HOURLY_COST_USD = "6.98"
+BENCH_POOL = "benchpool"
+BENCH_VM_SIZE = "Standard_D4s_v5"
+BENCH_NODE_COUNT = 1
 
 DIRECT_MODEL = "Qwen/Qwen2.5-7B-Instruct"
 VLLM_IMAGE = "vllm/vllm-openai:latest"
@@ -77,6 +80,15 @@ az aks nodepool add \\
   --node-taints sku=gpu:NoSchedule \\
   $GPU_NODEPOOL_FLAGS
 
+az aks nodepool add \\
+  --cluster-name "${CLUSTER_DIRECT}" \\
+  --resource-group "${RESOURCE_GROUP_DIRECT}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --name "${BENCH_POOL}" \\
+  --node-vm-size "${BENCH_VM_SIZE}" \\
+  --node-count ${BENCH_NODE_COUNT} \\
+  --node-taints workload=bench:NoSchedule
+
 for i in $(seq 1 60); do
   GPU_POOL_STATE=$(az aks nodepool show \\
     --cluster-name "${CLUSTER_DIRECT}" \\
@@ -84,25 +96,36 @@ for i in $(seq 1 60); do
     --subscription "${SUBSCRIPTION_ID}" \\
     --name "${GPU_POOL}" \\
     --query provisioningState -o tsv)
+  BENCH_POOL_STATE=$(az aks nodepool show \\
+    --cluster-name "${CLUSTER_DIRECT}" \\
+    --resource-group "${RESOURCE_GROUP_DIRECT}" \\
+    --subscription "${SUBSCRIPTION_ID}" \\
+    --name "${BENCH_POOL}" \\
+    --query provisioningState -o tsv)
   CLUSTER_STATE=$(az aks show \\
     --name "${CLUSTER_DIRECT}" \\
     --resource-group "${RESOURCE_GROUP_DIRECT}" \\
     --subscription "${SUBSCRIPTION_ID}" \\
     --query provisioningState -o tsv)
-  echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE"
-  if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+  echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE; bench nodepool provisioningState: $BENCH_POOL_STATE"
+  if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ] && [ "$BENCH_POOL_STATE" = "Succeeded" ]; then
     break
   fi
   sleep 30
 done
 
-if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
-  echo "AKS cluster or GPU nodepool did not reach Succeeded before scale-out test."
+if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ] || [ "$BENCH_POOL_STATE" != "Succeeded" ]; then
+  echo "AKS cluster, GPU nodepool, or bench nodepool did not reach Succeeded before scale-out test."
   az aks nodepool show \\
     --cluster-name "${CLUSTER_DIRECT}" \\
     --resource-group "${RESOURCE_GROUP_DIRECT}" \\
     --subscription "${SUBSCRIPTION_ID}" \\
     --name "${GPU_POOL}" -o json
+  az aks nodepool show \\
+    --cluster-name "${CLUSTER_DIRECT}" \\
+    --resource-group "${RESOURCE_GROUP_DIRECT}" \\
+    --subscription "${SUBSCRIPTION_ID}" \\
+    --name "${BENCH_POOL}" -o json
   exit 1
 fi
 """
@@ -269,14 +292,28 @@ metadata:
   name: vllm-bench
   namespace: ${NAMESPACE}
 spec:
-  backoffLimit: 0
+  backoffLimit: 2
   template:
     spec:
       enableServiceLinks: false
+      nodeSelector:
+        kubernetes.azure.com/agentpool: ${BENCH_POOL}
+      tolerations:
+      - key: workload
+        operator: Equal
+        value: bench
+        effect: NoSchedule
       restartPolicy: Never
       containers:
       - name: bench
         image: ${VLLM_IMAGE}
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
         command:
         - bash
         - -lc
@@ -450,6 +487,15 @@ az aks nodepool add \\
   --gpu-driver-mode DevicePlugin \\
   --enable-managed-gpu true
 
+az aks nodepool add \\
+  --cluster-name "${CLUSTER_AIM}" \\
+  --resource-group "${RESOURCE_GROUP_AIM}" \\
+  --subscription "${SUBSCRIPTION_ID}" \\
+  --name "${BENCH_POOL}" \\
+  --node-vm-size "${BENCH_VM_SIZE}" \\
+  --node-count ${BENCH_NODE_COUNT} \\
+  --node-taints workload=bench:NoSchedule
+
 for i in $(seq 1 80); do
   CLUSTER_STATE=$(az aks show \\
     --name "${CLUSTER_AIM}" \\
@@ -462,17 +508,24 @@ for i in $(seq 1 80); do
     --subscription "${SUBSCRIPTION_ID}" \\
     --name "${GPU_POOL}" \\
     --query provisioningState -o tsv)
-  if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+  BENCH_POOL_STATE=$(az aks nodepool show \\
+    --cluster-name "${CLUSTER_AIM}" \\
+    --resource-group "${RESOURCE_GROUP_AIM}" \\
+    --subscription "${SUBSCRIPTION_ID}" \\
+    --name "${BENCH_POOL}" \\
+    --query provisioningState -o tsv)
+  if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ] && [ "$BENCH_POOL_STATE" = "Succeeded" ]; then
     break
   fi
-  echo "Waiting for AKS + managed GPU pool. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE"
+  echo "Waiting for AKS + managed GPU + bench pools. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE benchPool=$BENCH_POOL_STATE"
   sleep 30
 done
 
-if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
-  echo "AKS cluster or managed GPU nodepool failed to reach Succeeded."
+if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ] || [ "$BENCH_POOL_STATE" != "Succeeded" ]; then
+  echo "AKS cluster, managed GPU nodepool, or bench nodepool failed to reach Succeeded."
   az aks show --name "${CLUSTER_AIM}" --resource-group "${RESOURCE_GROUP_AIM}" --subscription "${SUBSCRIPTION_ID}" -o json
   az aks nodepool show --cluster-name "${CLUSTER_AIM}" --resource-group "${RESOURCE_GROUP_AIM}" --subscription "${SUBSCRIPTION_ID}" --name "${GPU_POOL}" -o json
+  az aks nodepool show --cluster-name "${CLUSTER_AIM}" --resource-group "${RESOURCE_GROUP_AIM}" --subscription "${SUBSCRIPTION_ID}" --name "${BENCH_POOL}" -o json
   exit 1
 fi
 
@@ -628,14 +681,28 @@ metadata:
   name: vllm-bench
   namespace: ${NAMESPACE}
 spec:
-  backoffLimit: 0
+  backoffLimit: 2
   template:
     spec:
       enableServiceLinks: false
+      nodeSelector:
+        kubernetes.azure.com/agentpool: ${BENCH_POOL}
+      tolerations:
+      - key: workload
+        operator: Equal
+        value: bench
+        effect: NoSchedule
       restartPolicy: Never
       containers:
       - name: bench
         image: ${VLLM_IMAGE}
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
         env:
         - name: OPENAI_API_KEY
           valueFrom:

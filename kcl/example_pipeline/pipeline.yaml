@@ -97,6 +97,15 @@ stages:
             --node-taints sku=gpu:NoSchedule \
             $GPU_NODEPOOL_FLAGS
 
+          az aks nodepool add \
+            --cluster-name "ai-inference-cost" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --name "benchpool" \
+            --node-vm-size "Standard_D4s_v5" \
+            --node-count 1 \
+            --node-taints workload=bench:NoSchedule
+
           for i in $(seq 1 60); do
             GPU_POOL_STATE=$(az aks nodepool show \
               --cluster-name "ai-inference-cost" \
@@ -104,25 +113,36 @@ stages:
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
               --name "gpupool" \
               --query provisioningState -o tsv)
+            BENCH_POOL_STATE=$(az aks nodepool show \
+              --cluster-name "ai-inference-cost" \
+              --resource-group "$(RUN_ID)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --name "benchpool" \
+              --query provisioningState -o tsv)
             CLUSTER_STATE=$(az aks show \
               --name "ai-inference-cost" \
               --resource-group "$(RUN_ID)" \
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
               --query provisioningState -o tsv)
-            echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE"
-            if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+            echo "Cluster provisioningState: $CLUSTER_STATE; GPU nodepool provisioningState: $GPU_POOL_STATE; bench nodepool provisioningState: $BENCH_POOL_STATE"
+            if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ] && [ "$BENCH_POOL_STATE" = "Succeeded" ]; then
               break
             fi
             sleep 30
           done
 
-          if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
-            echo "AKS cluster or GPU nodepool did not reach Succeeded before scale-out test."
+          if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ] || [ "$BENCH_POOL_STATE" != "Succeeded" ]; then
+            echo "AKS cluster, GPU nodepool, or bench nodepool did not reach Succeeded before scale-out test."
             az aks nodepool show \
               --cluster-name "ai-inference-cost" \
               --resource-group "$(RUN_ID)" \
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
               --name "gpupool" -o json
+            az aks nodepool show \
+              --cluster-name "ai-inference-cost" \
+              --resource-group "$(RUN_ID)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --name "benchpool" -o json
             exit 1
           fi
       displayName: Create direct AKS GPU benchmark cluster
@@ -307,14 +327,28 @@ stages:
             name: vllm-bench
             namespace: vllm-benchmark
           spec:
-            backoffLimit: 0
+            backoffLimit: 2
             template:
               spec:
                 enableServiceLinks: false
+                nodeSelector:
+                  kubernetes.azure.com/agentpool: benchpool
+                tolerations:
+                - key: workload
+                  operator: Equal
+                  value: bench
+                  effect: NoSchedule
                 restartPolicy: Never
                 containers:
                 - name: bench
                   image: vllm/vllm-openai:latest
+                  resources:
+                    requests:
+                      cpu: "2"
+                      memory: "4Gi"
+                    limits:
+                      cpu: "4"
+                      memory: "8Gi"
                   command:
                   - bash
                   - -lc
@@ -563,6 +597,15 @@ stages:
             --gpu-driver-mode DevicePlugin \
             --enable-managed-gpu true
 
+          az aks nodepool add \
+            --cluster-name "ai-aimanager-bench" \
+            --resource-group "aimgr-$(Build.BuildId)" \
+            --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+            --name "benchpool" \
+            --node-vm-size "Standard_D4s_v5" \
+            --node-count 1 \
+            --node-taints workload=bench:NoSchedule
+
           for i in $(seq 1 80); do
             CLUSTER_STATE=$(az aks show \
               --name "ai-aimanager-bench" \
@@ -575,17 +618,24 @@ stages:
               --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
               --name "gpupool" \
               --query provisioningState -o tsv)
-            if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ]; then
+            BENCH_POOL_STATE=$(az aks nodepool show \
+              --cluster-name "ai-aimanager-bench" \
+              --resource-group "aimgr-$(Build.BuildId)" \
+              --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
+              --name "benchpool" \
+              --query provisioningState -o tsv)
+            if [ "$CLUSTER_STATE" = "Succeeded" ] && [ "$GPU_POOL_STATE" = "Succeeded" ] && [ "$BENCH_POOL_STATE" = "Succeeded" ]; then
               break
             fi
-            echo "Waiting for AKS + managed GPU pool. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE"
+            echo "Waiting for AKS + managed GPU + bench pools. cluster=$CLUSTER_STATE gpuPool=$GPU_POOL_STATE benchPool=$BENCH_POOL_STATE"
             sleep 30
           done
 
-          if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ]; then
-            echo "AKS cluster or managed GPU nodepool failed to reach Succeeded."
+          if [ "$CLUSTER_STATE" != "Succeeded" ] || [ "$GPU_POOL_STATE" != "Succeeded" ] || [ "$BENCH_POOL_STATE" != "Succeeded" ]; then
+            echo "AKS cluster, managed GPU nodepool, or bench nodepool failed to reach Succeeded."
             az aks show --name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" -o json
             az aks nodepool show --cluster-name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --name "gpupool" -o json
+            az aks nodepool show --cluster-name "ai-aimanager-bench" --resource-group "aimgr-$(Build.BuildId)" --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" --name "benchpool" -o json
             exit 1
           fi
 
@@ -758,14 +808,28 @@ stages:
             name: vllm-bench
             namespace: vllm-benchmark
           spec:
-            backoffLimit: 0
+            backoffLimit: 2
             template:
               spec:
                 enableServiceLinks: false
+                nodeSelector:
+                  kubernetes.azure.com/agentpool: benchpool
+                tolerations:
+                - key: workload
+                  operator: Equal
+                  value: bench
+                  effect: NoSchedule
                 restartPolicy: Never
                 containers:
                 - name: bench
                   image: vllm/vllm-openai:latest
+                  resources:
+                    requests:
+                      cpu: "2"
+                      memory: "4Gi"
+                    limits:
+                      cpu: "4"
+                      memory: "8Gi"
                   env:
                   - name: OPENAI_API_KEY
                     valueFrom:
