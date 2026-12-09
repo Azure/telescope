@@ -1069,7 +1069,7 @@ stages:
           fi
         }
 
-        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
+        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 350
         sed \
           -e 's|__KPERF_IMAGE__|ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5|g' \
           -e 's/__BUILD_ID__/$(Build.BuildId)/g' \

@@ -20,7 +20,7 @@ CL2 drivers remain on `cl2pool`. H2/H4 do not provision the kperf pool.
 
 The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
 not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
-400 pods/second, with a randomized creation scheduling window of 1,260 seconds.
+350 pods/second, with a randomized creation scheduling window of 1,440 seconds (24 minutes).
 The eight drivers target 4,027,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
