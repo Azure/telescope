@@ -899,8 +899,8 @@ stages:
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
             --name "cl2pool" \
-            --node-count 12 \
-            --node-vm-size "Standard_D16dS_v4" \
+            --node-count 8 \
+            --node-vm-size "Standard_E16ds_v6" \
             --mode User \
             --node-taints cl2pool=true:NoSchedule
       displayName: Create node pool cl2pool
@@ -1054,7 +1054,7 @@ stages:
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
-            -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
+            -e 's/__CL2_MEMORY_REQUEST__/96Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
             -e 's/__CL2_PODS_PER_NODE__/30/g' \

@@ -1,15 +1,19 @@
 # Hyperscale API server executing seats
 
-H8 provisions 12 CL2 runner nodes and 22,000 KWOK nodes, with 300 advertised
+H8 provisions 8 `Standard_E16ds_v6` CL2 runner nodes (16 vCPU / 128 GiB each)
+and 22,000 KWOK nodes, with 300 advertised
 pod slots per KWOK node. KWOK retains 100 nodes per controller and pod-stage
 parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The indexed CL2 Job runs eight drivers in `clusterloader2`, with 6 CPU and
-32 GiB requested per driver. H8 also runs kperf in a Kubernetes Job on `kperfpool`,
+96 GiB requested per driver. The memory request fits one driver per runner node;
+it is not a container memory limit. The pool needs at least 128 Edsv6-family
+vCPUs of quota in Southeast Asia; the last checked quota was 100.
+H8 also runs kperf in a Kubernetes Job on `kperfpool`,
 with 6 CPU and 24 GiB requested, after the CL2 Job's `status.startTime` is
 available, with no configured delay. There is no
-second CL2 Job. The CL2 runner pool remains unchanged from run 89403.
+second CL2 Job. H2/H4 retain their existing CL2 runner sizes and memory requests.
 H8 adds one dedicated `Standard_D8ds_v4` node in `kperfpool`, tainted
 `kperf=true:NoSchedule`. The kperf Job selects this pool and tolerates its taint;
 CL2 drivers remain on `cl2pool`. H2/H4 do not provision the kperf pool.

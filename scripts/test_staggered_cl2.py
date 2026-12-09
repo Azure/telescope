@@ -197,6 +197,7 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "6", "memory": "96Gi"})
                 self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
@@ -211,7 +212,8 @@ class TestStaggeredCl2(unittest.TestCase):
         self.assertLess(total_pods, kwok_nodes * pod_slots)
         runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
         runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
-        self.assertGreaterEqual(runner_nodes, sum(driver_counts))
+        self.assertEqual(runner_nodes, 8)
+        self.assertIn('--node-vm-size "Standard_E16ds_v6"', runner_pool)
         controller_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool kwokpool")["inputs"]["inlineScript"]
         controller_nodes = int(re.search(r"--node-count\s+(\d+)", controller_pool).group(1))
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller

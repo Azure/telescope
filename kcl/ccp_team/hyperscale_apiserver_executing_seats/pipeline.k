@@ -24,7 +24,7 @@ schema Cl2Config:
     workloadNodes: int = 0
 
 # Preserve per-tier concurrency; H2/H4 fit two drivers per runner node.
-# Preserve H8 runner capacity from the baseline experiment.
+# H8 reserves one memory-optimized node per CL2 driver.
 CL2_CONFIGS: {str: Cl2Config} = {
     "H2": Cl2Config {
         nodeCount = 1
@@ -37,9 +37,9 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "24Gi"
     }
     "H8": Cl2Config {
-        nodeCount = 12
+        nodeCount = 8
         driverCount = 8
-        memoryRequest = "32Gi"
+        memoryRequest = "96Gi"
         qps = 350
         burst = 100
         podsPerNode = 30
@@ -92,7 +92,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
     cl2Config = CL2_CONFIGS[size]
     cl2Pool = azure.NodePool {
         name = "cl2pool"
-        sku = "Standard_D16dS_v4"
+        sku = "Standard_E16ds_v6" if size == "H8" else "Standard_D16dS_v4"
         count = cl2Config.nodeCount
         taintPrefix = "cl2pool"
     }
