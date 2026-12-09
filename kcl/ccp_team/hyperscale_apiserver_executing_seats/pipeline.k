@@ -24,7 +24,7 @@ schema Cl2Config:
     workloadNodes: int = 0
 
 # Preserve per-tier concurrency; H2/H4 fit two drivers per runner node.
-# H8 reserves one memory-optimized node per CL2 driver.
+# Preserve H8 runner capacity from run 89429.
 CL2_CONFIGS: {str: Cl2Config} = {
     "H2": Cl2Config {
         nodeCount = 1
@@ -37,9 +37,9 @@ CL2_CONFIGS: {str: Cl2Config} = {
         memoryRequest = "24Gi"
     }
     "H8": Cl2Config {
-        nodeCount = 8
+        nodeCount = 12
         driverCount = 8
-        memoryRequest = "96Gi"
+        memoryRequest = "32Gi"
         qps = 350
         burst = 100
         podsPerNode = 28
@@ -92,7 +92,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
     cl2Config = CL2_CONFIGS[size]
     cl2Pool = azure.NodePool {
         name = "cl2pool"
-        sku = "Standard_D32d_v4" if size == "H8" else "Standard_D16dS_v4"
+        sku = "Standard_D16dS_v4"
         count = cl2Config.nodeCount
         taintPrefix = "cl2pool"
     }
@@ -190,6 +190,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
                     """
 set -euo pipefail
 mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+kubectl get prioritylevelconfiguration global-default
 kubectl apply -f "$(Pipeline.Workspace)/s/${cl2Directory}/kperf-rbac.yaml"
 kubectl create configmap kperf-secrets \\
   --namespace=kperf-secrets \\
@@ -229,7 +230,7 @@ render_manifest() {
   fi
 }
 
-render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${350 if size == "H8" else 750}
+render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
 """ + ("""
 sed \\
   -e 's|__KPERF_IMAGE__|${KPERF_IMAGE}|g' \\

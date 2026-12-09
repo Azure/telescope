@@ -32,3 +32,26 @@ subjects:
 - kind: ServiceAccount
   name: kperf-secrets
   namespace: kperf-secrets
+---
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: FlowSchema
+metadata:
+  name: telescope-kperf-secrets
+spec:
+  matchingPrecedence: 100
+  priorityLevelConfiguration:
+    name: global-default
+  distinguisherMethod:
+    type: ByUser
+  rules:
+  - subjects:
+    - kind: ServiceAccount
+      serviceAccount:
+        name: kperf-secrets
+        namespace: kperf-secrets
+    resourceRules:
+    - verbs: ["create"]
+      apiGroups: [""]
+      resources: ["secrets"]
+      namespaces: ["kperf-secrets"]
+      clusterScope: false

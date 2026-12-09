@@ -1,14 +1,14 @@
 # Hyperscale API server executing seats
 
-H8 provisions 8 `Standard_D32d_v4` CL2 runner nodes (32 vCPU / 128 GiB each)
+H8 provisions 12 `Standard_D16dS_v4` CL2 runner nodes (16 vCPU / 64 GiB each)
 and 22,000 KWOK nodes, with 300 advertised
 pod slots per KWOK node. KWOK retains 100 nodes per controller and pod-stage
 parallelism 150.
 The real KWOK controller pool has 74 nodes to host all 220 controllers.
 
 The indexed CL2 Job runs eight drivers in `clusterloader2`, with 6 CPU and
-96 GiB requested per driver. The memory request fits one driver per runner node;
-it is not a container memory limit. The pool needs 256 DDv4-family
+32 GiB requested per driver, matching run 89429. The memory request
+is not a container memory limit. The pool needs 192 DDv4-family
 vCPUs of available quota in Southeast Asia.
 H8 also runs kperf in a Kubernetes Job on `kperfpool`,
 with 6 CPU and 24 GiB requested, after the CL2 Job's `status.startTime` is
@@ -20,7 +20,7 @@ CL2 drivers remain on `cl2pool`. H2/H4 do not provision the kperf pool.
 
 The initial wave explicitly sizes its workload for 18,000 nodes at 28 pods/node,
 not the provisioned 22,000. Each driver targets 503,460 initial load Deployments at
-350 pods/second, with a randomized creation scheduling window of 1,440 seconds (24 minutes).
+400 pods/second, with a randomized creation scheduling window of 1,260 seconds (21 minutes).
 The eight drivers target 4,027,680 initial load Deployments in total.
 Scaling and deletion timings also derive from this throughput.
 The 6.6 million advertised pod slots also leave room for CL2's
@@ -28,9 +28,9 @@ DaemonSet and scheduler-throughput workloads. Pod capacity does not guarantee
 enough main-etcd space for the larger Deployment and ReplicaSet workload.
 
 The `kperf-secrets.yaml` load profile schedules Opaque Secret CREATEs at
-3,600 attempts/second for 1,800 seconds, with a 128-byte payload, 100 connections,
+3,800 attempts/second for 3,600 seconds, with a 128-byte payload, 100 connections,
 4,000 request workers and `maxRetries: 0`. Failed requests are recorded, not
-retried; 3,600 successful writes/second is not guaranteed. Unlike
+retried; 3,800 successful writes/second is not guaranteed. Unlike
 `runkperf data secret add`, this runner continuously schedules requests without
 waiting for a whole batch to finish.
 
@@ -54,18 +54,21 @@ in-cluster authentication; no ADO credentials are copied into the Pod.
 The explicit empty kubeconfig argument prevents the CLI's default file path
 from overriding in-cluster authentication.
 
-The standard `service-accounts` FlowSchema routes this non-system service account
-to `workload-low`. Verify the deployed FlowSchema and APF dispatch metrics in the
-next run; customized cluster policies can change this mapping. This identity
-also avoids the ADO identity's Azure RBAC authorization path. No custom
-FlowSchema or PriorityLevelConfiguration is installed.
+The `telescope-kperf-secrets` FlowSchema routes only this service account's
+Secret CREATEs in `kperf-secrets` to the existing `global-default` APF priority
+level, with matching precedence 100. Setup checks that the priority level exists;
+it does not create or modify any PriorityLevelConfiguration. Verify the matched
+FlowSchema and priority level in telemetry because higher-precedence cluster
+policies can override this rule. This is API request priority, not Pod scheduling
+priority. The service-account identity also avoids the ADO identity's Azure RBAC
+authorization path.
 
 kperf does not create CL2's shared exec-service namespace. The Deployment wave's
 exec service is unchanged. The kperf Job has no retries (`backoffLimit: 0`,
-`restartPolicy: Never`) and a 2,100-second deadline including startup and drain.
+`restartPolicy: Never`) and a 3,900-second deadline including startup and drain.
 
-The 30-minute duration controls scheduling; in-flight requests can take longer
-to finish. Up to 6.48 million Secrets can be retained, and the Secret shard can
+The 60-minute duration controls scheduling; in-flight requests can take longer
+to finish. Approximately 13.68 million attempts are scheduled, and retained Secrets can
 exhaust its quota. No Secret data is automatically deleted. Results are
 published in `runner.log` with Job status as the `kperf-secrets` pipeline artifact;
 request errors are recorded

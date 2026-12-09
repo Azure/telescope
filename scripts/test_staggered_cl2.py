@@ -197,32 +197,32 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
-                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "6", "memory": "96Gi"})
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "6", "memory": "32Gi"})
                 self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
-                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 350)
+                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 400)
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
                 self.assertEqual(load_pods, 503460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 24 * 60)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 21 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8])
         self.assertLess(total_pods, kwok_nodes * pod_slots)
         runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
         runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
-        self.assertEqual(runner_nodes, 8)
-        self.assertIn('--node-vm-size "Standard_D32d_v4"', runner_pool)
+        self.assertEqual(runner_nodes, 12)
+        self.assertIn('--node-vm-size "Standard_D16dS_v4"', runner_pool)
         controller_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool kwokpool")["inputs"]["inlineScript"]
         controller_nodes = int(re.search(r"--node-count\s+(\d+)", controller_pool).group(1))
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_kperf_creates_secrets_for_thirty_minutes_without_retries(self):
+    def test_kperf_creates_secrets_for_sixty_minutes_without_retries(self):
         config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
-        self.assertEqual(config["rate"], 3600)
-        self.assertEqual(config["duration"], 1800)
+        self.assertEqual(config["rate"], 3800)
+        self.assertEqual(config["duration"], 3600)
         self.assertEqual(config["total"], 0)
         self.assertEqual(config["maxRetries"], 0)
         self.assertEqual(len(config["requests"]), 1)
@@ -234,6 +234,7 @@ class TestStaggeredCl2(unittest.TestCase):
         self.assertIn("/kperf-rendered.yaml", script)
         self.assertNotIn("clusterloader2-second", script)
         job = yaml.safe_load((SCENARIO / "kperf-job.yaml").read_text())
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], config["duration"] + 300)
         pod = job["spec"]["template"]["spec"]
         self.assertEqual(pod["serviceAccountName"], "kperf-secrets")
         self.assertEqual(pod["nodeSelector"], {"agentpool": "kperfpool"})
@@ -255,6 +256,24 @@ class TestStaggeredCl2(unittest.TestCase):
         binding = next(item for item in rbac if item["kind"] == "RoleBinding")
         self.assertEqual(binding["roleRef"]["name"], role["metadata"]["name"])
         self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": pod["serviceAccountName"], "namespace": request["namespace"]}])
+        flow = next(item for item in rbac if item["kind"] == "FlowSchema")
+        self.assertEqual(flow["spec"]["priorityLevelConfiguration"], {"name": "global-default"})
+        self.assertEqual(flow["spec"]["matchingPrecedence"], 100)
+        self.assertEqual(flow["spec"]["rules"], [{
+            "subjects": [{
+                "kind": "ServiceAccount",
+                "serviceAccount": {"name": pod["serviceAccountName"], "namespace": request["namespace"]},
+            }],
+            "resourceRules": [{
+                "verbs": ["create"],
+                "apiGroups": [""],
+                "resources": ["secrets"],
+                "namespaces": [request["namespace"]],
+                "clusterScope": False,
+            }],
+        }])
+        setup = next(step for step in self.steps("H8") if step.get("displayName") == "Prepare kperf Secret service account and configuration")["inputs"]["inlineScript"]
+        self.assertLess(setup.index("kubectl get prioritylevelconfiguration global-default"), setup.index("kubectl apply"))
 
     def test_failed_kperf_submission_still_waits_for_cl2(self):
         result, events = self.run_jobs(first="after-second", second_apply_fails=True)

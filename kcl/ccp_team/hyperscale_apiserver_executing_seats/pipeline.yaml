@@ -899,8 +899,8 @@ stages:
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
             --name "cl2pool" \
-            --node-count 8 \
-            --node-vm-size "Standard_D32d_v4" \
+            --node-count 12 \
+            --node-vm-size "Standard_D16dS_v4" \
             --mode User \
             --node-taints cl2pool=true:NoSchedule
       displayName: Create node pool cl2pool
@@ -1033,6 +1033,7 @@ stages:
           set -exo pipefail
           set -euo pipefail
           mkdir -p "$(Build.ArtifactStagingDirectory)/kperf-secrets"
+          kubectl get prioritylevelconfiguration global-default
           kubectl apply -f "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_apiserver_executing_seats/kperf-rbac.yaml"
           kubectl create configmap kperf-secrets \
             --namespace=kperf-secrets \
@@ -1054,7 +1055,7 @@ stages:
             -e "s/__CL2_RBAC_NAME__/$rbac_name/g" \
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
-            -e 's/__CL2_MEMORY_REQUEST__/96Gi/g' \
+            -e 's/__CL2_MEMORY_REQUEST__/32Gi/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
             -e 's/__CL2_PODS_PER_NODE__/28/g' \
@@ -1069,7 +1070,7 @@ stages:
           fi
         }
 
-        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 350
+        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 400
         sed \
           -e 's|__KPERF_IMAGE__|ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5|g' \
           -e 's/__BUILD_ID__/$(Build.BuildId)/g' \
