@@ -92,7 +92,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
     cl2Config = CL2_CONFIGS[size]
     cl2Pool = azure.NodePool {
         name = "cl2pool"
-        sku = "Standard_E16ds_v6" if size == "H8" else "Standard_D16dS_v4"
+        sku = "Standard_D32d_v4" if size == "H8" else "Standard_D16dS_v4"
         count = cl2Config.nodeCount
         taintPrefix = "cl2pool"
     }

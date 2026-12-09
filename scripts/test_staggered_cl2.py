@@ -213,7 +213,7 @@ class TestStaggeredCl2(unittest.TestCase):
         runner_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool cl2pool")["inputs"]["inlineScript"]
         runner_nodes = int(re.search(r"--node-count\s+(\d+)", runner_pool).group(1))
         self.assertEqual(runner_nodes, 8)
-        self.assertIn('--node-vm-size "Standard_E16ds_v6"', runner_pool)
+        self.assertIn('--node-vm-size "Standard_D32d_v4"', runner_pool)
         controller_pool = next(step for step in self.steps("H8") if step.get("displayName") == "Create node pool kwokpool")["inputs"]["inlineScript"]
         controller_nodes = int(re.search(r"--node-count\s+(\d+)", controller_pool).group(1))
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller

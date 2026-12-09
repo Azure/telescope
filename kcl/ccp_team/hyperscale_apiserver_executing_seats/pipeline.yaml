@@ -900,7 +900,7 @@ stages:
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
             --name "cl2pool" \
             --node-count 8 \
-            --node-vm-size "Standard_E16ds_v6" \
+            --node-vm-size "Standard_D32d_v4" \
             --mode User \
             --node-taints cl2pool=true:NoSchedule
       displayName: Create node pool cl2pool
