@@ -8,23 +8,6 @@ aks_cli_config_list = [
     aks_name                      = "automatic"
     sku_tier                      = "Standard"
     use_aks_preview_cli_extension = true
-    extra_node_pool = [
-      {
-        name       = "cl2"
-        node_count = 1
-        vm_size    = "Standard_D4_v5"
-        optional_parameters = [
-          {
-            name  = "labels"
-            value = "workload=cl2"
-          },
-          {
-            name  = "node-taints"
-            value = "workload=cl2:NoSchedule"
-          }
-        ]
-      }
-    ]
     optional_parameters = [
       {
         name  = "sku"

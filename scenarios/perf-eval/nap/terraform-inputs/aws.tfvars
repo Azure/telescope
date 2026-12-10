@@ -75,23 +75,6 @@ eks_config_list = [{
   policy_arns      = ["AmazonEKSClusterPolicy", "AmazonEKSVPCResourceController", "AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly", "AmazonSSMManagedInstanceCore"]
   eks_managed_node_groups = [
     {
-      name           = "cl2"
-      ami_type       = "AL2023_x86_64_STANDARD"
-      instance_types = ["m5.xlarge"]
-      min_size       = 1
-      max_size       = 1
-      desired_size   = 1
-      capacity_type  = "ON_DEMAND"
-      labels         = { "workload" = "cl2" }
-      taints = [
-        {
-          key    = "workload"
-          value  = "cl2"
-          effect = "NO_SCHEDULE"
-        }
-      ]
-    },
-    {
       name           = "nap-c2n200p200-ng"
       ami_type       = "AL2023_x86_64_STANDARD"
       instance_types = ["m5.xlarge"]

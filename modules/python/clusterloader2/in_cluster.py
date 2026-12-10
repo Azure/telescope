@@ -125,15 +125,6 @@ exit 124
                         }],
                         "affinity": {
                             "nodeAffinity": {
-                                "requiredDuringSchedulingIgnoredDuringExecution": {
-                                    "nodeSelectorTerms": [{
-                                        "matchExpressions": [{
-                                            "key": "karpenter.sh/nodepool",
-                                            "operator": "NotIn",
-                                            "values": ["default", "spot"],
-                                        }],
-                                    }],
-                                },
                                 "preferredDuringSchedulingIgnoredDuringExecution": [{
                                     "weight": 100,
                                     "preference": {
