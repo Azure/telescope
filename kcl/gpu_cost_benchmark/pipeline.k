@@ -466,7 +466,7 @@ az aks create \\
   --location "${LOCATION}" \\
   --tier standard \\
   --nodepool-name systempool \\
-  --node-count 2 \\
+  --node-count 3 \\
   --node-vm-size "Standard_D8s_v5" \\
   --network-plugin azure \\
   --network-dataplane cilium \\
