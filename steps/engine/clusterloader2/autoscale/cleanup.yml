@@ -1,8 +1,9 @@
 steps:
   # Run cleanup locally when no jumpbox (public cluster)
   - script: |
-      kubectl delete --all nodeclaim --ignore-not-found
+      # Delete NodePools first so Karpenter cannot replace NodeClaims for still-pending pods.
       kubectl delete --all nodepool --ignore-not-found
+      kubectl delete --all nodeclaim --ignore-not-found --timeout=20m
     displayName: "Delete NodeClaim and NodePool"
     condition: and(always(), eq(variables['JUMPBOX_VM_ID'], ''))
 
@@ -15,8 +16,8 @@ steps:
       bastion_resource_group: $(BASTION_RESOURCE_GROUP)
       condition: and(always(), ne(variables['JUMPBOX_VM_ID'], ''))
       command: |
-        kubectl delete --all nodeclaim --ignore-not-found
         kubectl delete --all nodepool --ignore-not-found
+        kubectl delete --all nodeclaim --ignore-not-found --timeout=20m
 
   - template: /steps/ssh/stop-bastion-tunnel.yml
     parameters:
