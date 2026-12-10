@@ -118,8 +118,9 @@ exit 124
                         "restartPolicy": "Never",
                         "nodeSelector": {"kubernetes.io/os": "linux"},
                         "tolerations": [{
-                            "key": "CriticalAddonsOnly",
-                            "operator": "Exists",
+                            "key": "workload",
+                            "operator": "Equal",
+                            "value": "cl2",
                             "effect": "NoSchedule",
                         }],
                         "affinity": {
@@ -133,6 +134,16 @@ exit 124
                                         }],
                                     }],
                                 },
+                                "preferredDuringSchedulingIgnoredDuringExecution": [{
+                                    "weight": 100,
+                                    "preference": {
+                                        "matchExpressions": [{
+                                            "key": "workload",
+                                            "operator": "In",
+                                            "values": ["cl2"],
+                                        }],
+                                    },
+                                }],
                             },
                         },
                         "containers": [{

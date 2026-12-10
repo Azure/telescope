@@ -16,6 +16,21 @@ aks_cli_config_list = [
     }
     extra_node_pool = [
       {
+        name       = "cl2"
+        node_count = 1
+        vm_size    = "Standard_D4_v5"
+        optional_parameters = [
+          {
+            name  = "labels"
+            value = "workload=cl2"
+          },
+          {
+            name  = "node-taints"
+            value = "workload=cl2:NoSchedule"
+          }
+        ]
+      },
+      {
         name       = "prompool",
         node_count = 1,
         vm_size    = "Standard_D16ds_v4",

@@ -16,7 +16,23 @@ aks_cli_config_list = [
       node_count = 5
       vm_size    = "Standard_D4_v3"
     }
-    extra_node_pool = []
+    extra_node_pool = [
+      {
+        name       = "cl2"
+        node_count = 1
+        vm_size    = "Standard_D4_v5"
+        optional_parameters = [
+          {
+            name  = "labels"
+            value = "workload=cl2"
+          },
+          {
+            name  = "node-taints"
+            value = "workload=cl2:NoSchedule"
+          }
+        ]
+      }
+    ]
     optional_parameters = [
       {
         name  = "node-provisioning-mode"

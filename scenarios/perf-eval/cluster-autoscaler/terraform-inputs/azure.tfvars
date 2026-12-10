@@ -25,6 +25,14 @@ aks_config_list = [
     }
     extra_node_pool = [
       {
+        name                 = "cl2"
+        node_count           = 1
+        auto_scaling_enabled = false
+        vm_size              = "Standard_D4_v5"
+        node_taints          = ["workload=cl2:NoSchedule"]
+        node_labels          = { "workload" = "cl2" }
+      },
+      {
         name                 = "userpool"
         node_count           = 1
         min_count            = 1
