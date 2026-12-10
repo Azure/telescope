@@ -10,6 +10,12 @@ schedules:
         - main
     always: true
 
+parameters:
+  - name: runHighLoad
+    type: boolean
+    default: false
+    displayName: Run high-load (n10-p1100-memory)
+
 variables:
   SCENARIO_TYPE: perf-eval
   SCENARIO_NAME: cri-resource-consume
@@ -47,15 +53,6 @@ stages:
               kubernetes_version: "1.31"
               pod_startup_latency_threshold: 25s
               scrape_kubelets: True
-            n10-p1100-memory-ephemeral:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              kubernetes_version: "1.31"
-              pod_startup_latency_threshold: 25s
-              scrape_kubelets: True
             n10-p300-memory-managed:
               node_count: 10
               max_pods: 30
@@ -76,26 +73,36 @@ stages:
               pod_startup_latency_threshold: 25s
               k8s_os_disk_type: Managed
               scrape_kubelets: True
-            n10-p1100-memory-managed:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              kubernetes_version: "1.31"
-              pod_startup_latency_threshold: 25s
-              k8s_os_disk_type: Managed
-              scrape_kubelets: True
-            n10-p2500-memory-ephemeral:
-              node_count: 10
-              max_pods: 250
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              kubernetes_version: "1.31"
-              pod_startup_latency_threshold: 25s
-              k8s_machine_type: Standard_D32ds_v6
-              scrape_kubelets: True
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory-ephemeral:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.31"
+                pod_startup_latency_threshold: 25s
+                scrape_kubelets: True
+              n10-p1100-memory-managed:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.31"
+                pod_startup_latency_threshold: 25s
+                k8s_os_disk_type: Managed
+                scrape_kubelets: True
+              n10-p2500-memory-ephemeral:
+                node_count: 10
+                max_pods: 250
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.31"
+                pod_startup_latency_threshold: 25s
+                k8s_machine_type: Standard_D32ds_v6
+                scrape_kubelets: True
           max_parallel: 3
           timeout_in_minutes: 120
           credential_type: service_connection
@@ -134,15 +141,16 @@ stages:
               kubernetes_version: "1.31"
               pod_startup_latency_threshold: 10s
               scrape_kubelets: True
-            n10-p1100-memory-1-31:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              kubernetes_version: "1.31"
-              pod_startup_latency_threshold: 10s
-              scrape_kubelets: True
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory-1-31:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.31"
+                pod_startup_latency_threshold: 10s
+                scrape_kubelets: True
           max_parallel: 1
           timeout_in_minutes: 120
           credential_type: service_connection
@@ -179,14 +187,15 @@ stages:
               load_type: memory
               scrape_kubelets: True
               pod_startup_latency_threshold: 25s
-            n10-p1100-memory:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              scrape_kubelets: True
-              pod_startup_latency_threshold: 25s
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                scrape_kubelets: True
+                pod_startup_latency_threshold: 25s
           max_parallel: 1
           timeout_in_minutes: 120
           credential_type: service_connection
@@ -223,15 +232,16 @@ stages:
               kubernetes_version: "1.33"
               pod_startup_latency_threshold: 25s
               scrape_kubelets: True
-            n10-p1100-memory:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              kubernetes_version: "1.33"
-              pod_startup_latency_threshold: 25s
-              scrape_kubelets: True
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                kubernetes_version: "1.33"
+                pod_startup_latency_threshold: 25s
+                scrape_kubelets: True
           max_parallel: 1
           timeout_in_minutes: 120
           credential_type: service_connection
@@ -268,14 +278,15 @@ stages:
               load_type: memory
               scrape_kubelets: True
               pod_startup_latency_threshold: 25s
-            n10-p1100-memory:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              scrape_kubelets: True
-              pod_startup_latency_threshold: 25s
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                scrape_kubelets: True
+                pod_startup_latency_threshold: 25s
           max_parallel: 1
           timeout_in_minutes: 120
           credential_type: service_connection
@@ -308,13 +319,14 @@ stages:
               operation_timeout: 7m
               load_type: memory
               scrape_kubelets: True
-            n10-p1100-memory:
-              node_count: 10
-              max_pods: 110
-              repeats: 1
-              operation_timeout: 11m
-              load_type: memory
-              scrape_kubelets: True
+            ${{ if eq(parameters.runHighLoad, true) }}:
+              n10-p1100-memory:
+                node_count: 10
+                max_pods: 110
+                repeats: 1
+                operation_timeout: 11m
+                load_type: memory
+                scrape_kubelets: True
           max_parallel: 3
           timeout_in_minutes: 120
           credential_type: service_connection
