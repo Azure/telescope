@@ -6,8 +6,8 @@ stages:
 - stage: benchmark_direct_aks
   displayName: Direct AKS benchmark
   jobs:
-  - job: direct_aks_qwen25_7b
-    displayName: 'Direct AKS: vLLM Qwen2.5 7B benchmark'
+  - job: direct_aks_qwen35_9b
+    displayName: 'Direct AKS: vLLM Qwen3.5 9B benchmark'
     timeoutInMinutes: 240
     steps:
     - bash: |
@@ -46,7 +46,7 @@ stages:
             --name "$(RUN_ID)" \
             --location "australiaeast" \
             --subscription "f6e2f77f-9959-42ad-87f0-c30a6abc0133" \
-          --tags scenario=direct-aks-vllm-qwen25-7b
+          --tags scenario=direct-aks-vllm-qwen35-9b
       displayName: Create resource group in australiaeast (f6e2f77f-9959-42ad-87f0-c30a6abc0133)
     - task: AzureCLI@2
       inputs:
@@ -264,7 +264,7 @@ stages:
                   image: vllm/vllm-openai:latest
                   args:
                   - --model
-                  - Qwen/Qwen2.5-7B-Instruct
+                  - Qwen/Qwen3.5-9B
                   - --host
                   - 0.0.0.0
                   - --port
@@ -379,7 +379,7 @@ stages:
                         --backend openai-chat \
                         --base-url http://vllm:8000 \
                         --endpoint /v1/chat/completions \
-                        --model Qwen/Qwen2.5-7B-Instruct \
+                        --model Qwen/Qwen3.5-9B \
                         --dataset-name random \
                         --random-input-len "$CASE_INPUT_TOKENS" \
                         --random-output-len "$CASE_OUTPUT_TOKENS" \
@@ -473,14 +473,14 @@ stages:
             --hourly-cost "6.98" \
             --location "australiaeast" \
             --cluster "ai-inference-cost" \
-            --model "Qwen/Qwen2.5-7B-Instruct" \
+            --model "Qwen/Qwen3.5-9B" \
             --gpu-vm-size "Standard_NC40ads_H100_v5" \
             --target-duration-seconds 60 \
             --timestamp "$TIMESTAMP" \
             --run-id "$(RUN_ID)" \
             --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \
             --pipeline-name "$(Build.DefinitionName)" \
-            --scenario "vllm-qwen25-7b-cost-efficiency-rps-sweep" \
+            --scenario "vllm-qwen35-9b-cost-efficiency-rps-sweep" \
             --runtime "vllm" \
             --serving-mode "direct_aks" \
             --output /tmp/run-result.json

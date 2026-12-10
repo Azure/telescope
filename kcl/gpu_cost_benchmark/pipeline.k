@@ -28,7 +28,7 @@ BENCH_POOL = "benchpool"
 BENCH_VM_SIZE = "Standard_D4s_v5"
 BENCH_NODE_COUNT = 1
 
-DIRECT_MODEL = "Qwen/Qwen2.5-7B-Instruct"
+DIRECT_MODEL = "Qwen/Qwen3.5-9B"
 VLLM_IMAGE = "vllm/vllm-openai:latest"
 
 TARGET_DURATION_SECONDS = 60
@@ -445,7 +445,7 @@ python3 kcl/gpu_cost_benchmark/scripts/aggregate_run_result.py \\
   --run-id "$(RUN_ID)" \\
   --run-url "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)" \\
   --pipeline-name "$(Build.DefinitionName)" \\
-  --scenario "vllm-qwen25-7b-cost-efficiency-rps-sweep" \\
+  --scenario "vllm-qwen35-9b-cost-efficiency-rps-sweep" \\
   --runtime "vllm" \\
   --serving-mode "direct_aks" \\
   --output /tmp/run-result.json
@@ -909,8 +909,8 @@ output = ap.Pipeline {
             stage = "benchmark_direct_aks"
             displayName = "Direct AKS benchmark"
             jobs = [job.Job {
-                job = "direct_aks_qwen25_7b"
-                displayName = "Direct AKS: vLLM Qwen2.5 7B benchmark"
+                job = "direct_aks_qwen35_9b"
+                displayName = "Direct AKS: vLLM Qwen3.5 9B benchmark"
                 timeoutInMinutes = 240
 
                 steps = [
@@ -922,7 +922,7 @@ output = ap.Pipeline {
                         RESOURCE_GROUP_DIRECT,
                         LOCATION,
                         SUBSCRIPTION_ID,
-                        tags = "scenario=direct-aks-vllm-qwen25-7b"),
+                        tags = "scenario=direct-aks-vllm-qwen35-9b"),
                     azure.AzCli(
                         SERVICE_CONNECTION,
                         "Create direct AKS GPU benchmark cluster",

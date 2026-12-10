@@ -22,7 +22,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--pipeline-name", required=True)
-    parser.add_argument("--scenario", default="vllm-qwen25-7b-cost-efficiency-rps-sweep")
+    parser.add_argument("--scenario", default="vllm-qwen35-9b-cost-efficiency-rps-sweep")
     parser.add_argument("--runtime", default="vllm")
     parser.add_argument("--serving-mode", default="direct_aks")
     parser.add_argument("--output", required=True)
