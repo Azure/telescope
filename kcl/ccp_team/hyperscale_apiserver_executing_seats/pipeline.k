@@ -15,6 +15,7 @@ schema Cl2Config:
     nodeCount: int
     driverCount: int
     memoryRequest: str
+    cpuRequest: int = 6
     qps: int = 4000
     burst: int = 8000
     podsPerNode: int = 4
@@ -40,6 +41,7 @@ CL2_CONFIGS: {str: Cl2Config} = {
         nodeCount = 8
         driverCount = 8
         memoryRequest = "96Gi"
+        cpuRequest = 12
         qps = 350
         burst = 100
         podsPerNode = 28
@@ -216,6 +218,7 @@ render_manifest() {
     -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \\
     -e 's/__CL2_WORKLOAD_NODES__/${cl2Config.workloadNodes}/g' \\
     -e 's/__CL2_MEMORY_REQUEST__/${cl2Config.memoryRequest}/g' \\
+    -e 's/__CL2_CPU_REQUEST__/${cl2Config.cpuRequest}/g' \\
     -e 's/__CL2_QPS__/${cl2Config.qps}/g' \\
     -e 's/__CL2_BURST__/${cl2Config.burst}/g' \\
     -e 's/__CL2_PODS_PER_NODE__/${cl2Config.podsPerNode}/g' \\
@@ -230,7 +233,7 @@ render_manifest() {
   fi
 }
 
-render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${350 if size == "H8" else 750}
+render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${300 if size == "H8" else 750}
 """ + ("""
 sed \\
   -e 's|__KPERF_IMAGE__|${KPERF_IMAGE}|g' \\

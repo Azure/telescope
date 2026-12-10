@@ -197,16 +197,16 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
-                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "6", "memory": "96Gi"})
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "12", "memory": "96Gi"})
                 self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
-                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 350)
+                self.assertEqual(values["CL2_LOAD_TEST_THROUGHPUT"], 300)
                 self.assertTrue(values["CL2_RATE_LIMIT_POD_CREATION"])
                 pods_per_namespace = 100 * values["PODS_PER_NODE"]
                 load_pods = (workload_nodes // 100) * (2 * (pods_per_namespace // 4 - 1) + pods_per_namespace // 2 - 1)
                 self.assertEqual(load_pods, 503460)
-                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 24 * 60)
+                self.assertEqual(workload_nodes * values["PODS_PER_NODE"] / values["CL2_LOAD_TEST_THROUGHPUT"], 28 * 60)
                 total_pods += job["spec"]["parallelism"] * (load_pods + workload_nodes + kwok_nodes)
         self.assertEqual(driver_counts, [8])
         self.assertLess(total_pods, kwok_nodes * pod_slots)
@@ -221,7 +221,7 @@ class TestStaggeredCl2(unittest.TestCase):
 
     def test_kperf_creates_secrets_for_sixty_minutes_without_retries(self):
         config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
-        self.assertEqual(config["rate"], 3500)
+        self.assertEqual(config["rate"], 3000)
         self.assertEqual(config["duration"], 3600)
         self.assertEqual(config["total"], 0)
         self.assertEqual(config["maxRetries"], 0)
@@ -286,6 +286,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertFalse(any("kperf" in step.get("displayName", "").lower() for step in self.steps(tier)))
                 manifests = self.render_waves(tier)
                 self.assertEqual(len(manifests), 1)
+                job = next(item for item in manifests[0] if item["kind"] == "Job")
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"], "6")
                 configmap = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-testconfig")
                 self.assertIn("deployment.yaml", configmap["data"])
                 self.assertNotIn("secret.yaml", configmap["data"])

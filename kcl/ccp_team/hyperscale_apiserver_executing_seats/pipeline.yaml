@@ -248,6 +248,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/6/g' \
             -e 's/__CL2_QPS__/4000/g' \
             -e 's/__CL2_BURST__/8000/g' \
             -e 's/__CL2_PODS_PER_NODE__/4/g' \
@@ -620,6 +621,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/6/g' \
             -e 's/__CL2_QPS__/4000/g' \
             -e 's/__CL2_BURST__/8000/g' \
             -e 's/__CL2_PODS_PER_NODE__/4/g' \
@@ -1056,6 +1058,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
             -e 's/__CL2_MEMORY_REQUEST__/96Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/12/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
             -e 's/__CL2_PODS_PER_NODE__/28/g' \
@@ -1070,7 +1073,7 @@ stages:
           fi
         }
 
-        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 350
+        render_manifest cl2.yaml 8 clusterloader2 cl2 cl2-rendered.yaml 300
         sed \
           -e 's|__KPERF_IMAGE__|ghcr.io/liyu-ma/kperf:secret-ingestion-20261208@sha256:7a028e1956c82713fccfc152407fc54f1c76fd1394855d31a61fc04bbf3fa0d5|g' \
           -e 's/__BUILD_ID__/$(Build.BuildId)/g' \
