@@ -230,7 +230,7 @@ render_manifest() {
   fi
 }
 
-render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${400 if size == "H8" else 750}
+render_manifest cl2.yaml ${cl2Config.driverCount} clusterloader2 cl2 cl2-rendered.yaml ${350 if size == "H8" else 750}
 """ + ("""
 sed \\
   -e 's|__KPERF_IMAGE__|${KPERF_IMAGE}|g' \\
