@@ -28,7 +28,7 @@ aks_config_list = [
         name                 = "cl2"
         node_count           = 1
         auto_scaling_enabled = false
-        vm_size              = "Standard_D4_v5"
+        vm_size              = "Standard_D4ds_v4"
         node_taints          = ["workload=cl2:NoSchedule"]
         node_labels          = { "workload" = "cl2" }
       },

@@ -49,7 +49,7 @@ aks_cli_config_list = [
       {
         name       = "cl2"
         node_count = 1
-        vm_size    = "Standard_D4_v5"
+        vm_size    = "Standard_D8_v5"
         optional_parameters = [
           {
             name  = "labels"
