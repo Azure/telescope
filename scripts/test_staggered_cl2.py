@@ -197,7 +197,7 @@ class TestStaggeredCl2(unittest.TestCase):
             workload_nodes = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--nodes=")))
             self.assertEqual(workload_nodes, 18000)
             if namespace == "clusterloader2":
-                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "6", "memory": "96Gi"})
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"], {"cpu": "12", "memory": "96Gi"})
                 self.assertFalse(any(arg.startswith("--enable-exec-service=") for arg in args))
                 overrides = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-override")
                 values = yaml.safe_load(overrides["data"]["override.yaml"])
@@ -219,10 +219,10 @@ class TestStaggeredCl2(unittest.TestCase):
         controllers = (kwok_nodes + nodes_per_controller - 1) // nodes_per_controller
         self.assertGreaterEqual(controller_nodes * 3, controllers)
 
-    def test_kperf_creates_secrets_for_thirty_minutes_without_retries(self):
+    def test_kperf_creates_secrets_for_sixty_minutes_without_retries(self):
         config = yaml.safe_load((SCENARIO / "kperf-secrets.yaml").read_text())["specs"][0]
-        self.assertEqual(config["rate"], 3200)
-        self.assertEqual(config["duration"], 1800)
+        self.assertEqual(config["rate"], 3000)
+        self.assertEqual(config["duration"], 3600)
         self.assertEqual(config["total"], 0)
         self.assertEqual(config["maxRetries"], 0)
         self.assertEqual(len(config["requests"]), 1)
@@ -234,6 +234,7 @@ class TestStaggeredCl2(unittest.TestCase):
         self.assertIn("/kperf-rendered.yaml", script)
         self.assertNotIn("clusterloader2-second", script)
         job = yaml.safe_load((SCENARIO / "kperf-job.yaml").read_text())
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], config["duration"] + 300)
         pod = job["spec"]["template"]["spec"]
         self.assertEqual(pod["serviceAccountName"], "kperf-secrets")
         self.assertEqual(pod["nodeSelector"], {"agentpool": "kperfpool"})
@@ -267,6 +268,8 @@ class TestStaggeredCl2(unittest.TestCase):
                 self.assertFalse(any("kperf" in step.get("displayName", "").lower() for step in self.steps(tier)))
                 manifests = self.render_waves(tier)
                 self.assertEqual(len(manifests), 1)
+                job = next(item for item in manifests[0] if item["kind"] == "Job")
+                self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"], "6")
                 configmap = next(item for item in manifests[0] if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "cl2-testconfig")
                 self.assertIn("deployment.yaml", configmap["data"])
                 self.assertNotIn("secret.yaml", configmap["data"])

@@ -5,7 +5,7 @@ metadata:
   namespace: kperf-secrets
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 2100
+  activeDeadlineSeconds: 3900
   template:
     spec:
       serviceAccountName: kperf-secrets

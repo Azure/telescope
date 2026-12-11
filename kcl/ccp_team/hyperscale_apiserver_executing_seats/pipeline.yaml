@@ -248,6 +248,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/6/g' \
             -e 's/__CL2_QPS__/4000/g' \
             -e 's/__CL2_BURST__/8000/g' \
             -e 's/__CL2_PODS_PER_NODE__/4/g' \
@@ -620,6 +621,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/0/g' \
             -e 's/__CL2_MEMORY_REQUEST__/24Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/6/g' \
             -e 's/__CL2_QPS__/4000/g' \
             -e 's/__CL2_BURST__/8000/g' \
             -e 's/__CL2_PODS_PER_NODE__/4/g' \
@@ -1055,6 +1057,7 @@ stages:
             -e "s/__CL2_LOAD_TEST_THROUGHPUT__/$throughput/g" \
             -e 's/__CL2_WORKLOAD_NODES__/18000/g' \
             -e 's/__CL2_MEMORY_REQUEST__/96Gi/g' \
+            -e 's/__CL2_CPU_REQUEST__/12/g' \
             -e 's/__CL2_QPS__/350/g' \
             -e 's/__CL2_BURST__/100/g' \
             -e 's/__CL2_PODS_PER_NODE__/28/g' \
