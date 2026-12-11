@@ -70,7 +70,7 @@ az aks create \\
   --enable-azure-rbac \\
   --generate-ssh-keys
 
-az aks nodepool add \\
+bash kcl/gpu_cost_benchmark/scripts/add_nodepool.sh \\
   --cluster-name "${CLUSTER_DIRECT}" \\
   --resource-group "${RESOURCE_GROUP_DIRECT}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
@@ -80,7 +80,7 @@ az aks nodepool add \\
   --node-taints sku=gpu:NoSchedule \\
   $GPU_NODEPOOL_FLAGS
 
-az aks nodepool add \\
+bash kcl/gpu_cost_benchmark/scripts/add_nodepool.sh \\
   --cluster-name "${CLUSTER_DIRECT}" \\
   --resource-group "${RESOURCE_GROUP_DIRECT}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
@@ -480,7 +480,7 @@ az aks create \\
   --enable-azure-rbac \\
   --generate-ssh-keys
 
-az aks nodepool add \\
+bash kcl/gpu_cost_benchmark/scripts/add_nodepool.sh \\
   --cluster-name "${CLUSTER_AIM}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
@@ -491,7 +491,7 @@ az aks nodepool add \\
   --gpu-driver-mode DevicePlugin \\
   --enable-managed-gpu true
 
-az aks nodepool add \\
+bash kcl/gpu_cost_benchmark/scripts/add_nodepool.sh \\
   --cluster-name "${CLUSTER_AIM}" \\
   --resource-group "${RESOURCE_GROUP_AIM}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
