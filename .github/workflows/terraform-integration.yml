@@ -43,13 +43,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           ref: refs/pull/${{ github.event.issue.number }}/head
           persist-credentials: false
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v2
+        uses: hashicorp/setup-terraform@633666f66e0061ca3b725c73b2ec20cd13a8fdd1  # v2.0.3
         with:
           terraform_version: 1.10.0
 
@@ -60,7 +60,7 @@ jobs:
           terraform test
 
       - name: Azure login
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6  # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_MI }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -80,7 +80,7 @@ jobs:
     name: Setup terraform plan matrix for test scenarios
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           ref: refs/pull/${{ github.event.issue.number }}/head
           fetch-depth: 0
@@ -153,13 +153,13 @@ jobs:
 
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           ref: refs/pull/${{ github.event.issue.number }}/head
           persist-credentials: false
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v2
+        uses: hashicorp/setup-terraform@633666f66e0061ca3b725c73b2ec20cd13a8fdd1  # v2.0.3
         with:
           terraform_version: 1.10.0
 
@@ -176,7 +176,7 @@ jobs:
 
       - name: Azure login
         if: ${{ matrix.cloud == 'azure' }}
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6  # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_MI }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
