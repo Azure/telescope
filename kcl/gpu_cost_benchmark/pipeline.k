@@ -413,7 +413,7 @@ if [ -n "$BENCH_POD" ]; then
         rm -rf "$DEST_CASE_LOG_DIR"
         mkdir -p "$DEST_CASE_LOG_DIR"
         cp -r "$COPIED_CASE_LOG_DIR"/. "$DEST_CASE_LOG_DIR"/
-        echo "##vso[artifact.upload containerfolder=vllm-bench-case-logs;artifactname=vllm-bench-case-logs]$DEST_CASE_LOG_DIR"
+        publish_benchmark_artifact vllm-bench-case-logs "$DEST_CASE_LOG_DIR"
       fi
     fi
   else
@@ -862,7 +862,7 @@ if [ -n "$BENCH_POD" ]; then
         rm -rf "$DEST_CASE_LOG_DIR"
         mkdir -p "$DEST_CASE_LOG_DIR"
         cp -r "$COPIED_CASE_LOG_DIR"/. "$DEST_CASE_LOG_DIR"/
-        echo "##vso[artifact.upload containerfolder=vllm-bench-case-logs;artifactname=vllm-bench-case-logs]$DEST_CASE_LOG_DIR"
+        publish_benchmark_artifact vllm-bench-case-logs "$DEST_CASE_LOG_DIR"
       fi
     fi
   else

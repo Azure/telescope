@@ -1,4 +1,10 @@
 # Sourced by the ADO benchmark task after the single-GPU model is ready.
+publish_benchmark_artifact() (
+  # ADO also parses trace output; emit the upload command only on stdout.
+  set +x
+  printf '##vso[artifact.upload containerfolder=%s;artifactname=%s]%s\n' "$1" "$1" "$2"
+)
+
 start_serving_metrics() {
   local serving_ns=$1 mode=$2 target pod container ports
   bench_metrics_ns=$3
@@ -35,7 +41,7 @@ finish_serving_metrics() {
     echo "##[warning]No serving samples collected; see $metrics_name"
   fi
   if tar -czf "$metrics_dir.tar.gz" -C "$metrics_dir" .; then
-    echo "##vso[artifact.upload containerfolder=$metrics_name;artifactname=$metrics_name]$metrics_dir.tar.gz"
+    publish_benchmark_artifact "$metrics_name" "$metrics_dir.tar.gz"
   else
     echo "##[warning]Could not archive $metrics_name"
   fi
