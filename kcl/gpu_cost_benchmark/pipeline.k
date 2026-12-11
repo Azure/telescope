@@ -283,6 +283,8 @@ python3 kcl/gpu_cost_benchmark/scripts/startup_metrics.py \\
 
 MODEL_LOAD_SECONDS=$(python3 kcl/gpu_cost_benchmark/scripts/model_load_seconds.py --startup-metrics /tmp/startup-metrics.json)
 
+source kcl/gpu_cost_benchmark/scripts/serving_metrics.sh
+start_serving_metrics "${NAMESPACE}" direct-aks "${NAMESPACE}"
 START_SECONDS=$(date +%s)
 
 cat <<'EOF' | kubectl apply -f -
@@ -338,6 +340,7 @@ spec:
               exit 1
             fi
             CASE_START_SECONDS=$(date +%s)
+            echo "CASE_WINDOW $CASE_NAME start $(date -u +%FT%T.%3NZ)"
             echo "Running benchmark case \${CASE_NAME}"
             set +e
             timeout ${CASE_TIMEOUT_SECONDS}s vllm bench serve \\
@@ -354,6 +357,7 @@ spec:
               --result-filename "$CASE_RESULT" \
               >"$CASE_STDOUT_LOG" 2>"$CASE_STDERR_LOG"
             CASE_EXIT_CODE=$?
+            echo "CASE_WINDOW $CASE_NAME end $(date -u +%FT%T.%3NZ)"
             set -e
             echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
             if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
@@ -672,6 +676,8 @@ cat > /tmp/startup-metrics.json <<EOF
 {}
 EOF
 
+source kcl/gpu_cost_benchmark/scripts/serving_metrics.sh
+start_serving_metrics "${AIMANAGER_NAMESPACE}" ai-manager "${NAMESPACE}"
 START_SECONDS=$(date +%s)
 
 cat <<'EOF' | kubectl apply -f -
@@ -738,6 +744,7 @@ spec:
               exit 1
             fi
             CASE_START_SECONDS=$(date +%s)
+            echo "CASE_WINDOW $CASE_NAME start $(date -u +%FT%T.%3NZ)"
             echo "Running benchmark case \${CASE_NAME}"
             set +e
             timeout ${CASE_TIMEOUT_SECONDS}s vllm bench serve \\
@@ -755,6 +762,7 @@ spec:
               --result-filename "$CASE_RESULT" \
               >"$CASE_STDOUT_LOG" 2>"$CASE_STDERR_LOG"
             CASE_EXIT_CODE=$?
+            echo "CASE_WINDOW $CASE_NAME end $(date -u +%FT%T.%3NZ)"
             set -e
             echo "__VLLM_CASE_JSON_BEGIN__ \${CASE_NAME} \${CASE_RPS} \${CASE_INPUT_TOKENS} \${CASE_OUTPUT_TOKENS} \${CASE_NUM_PROMPTS}"
             if [ "$CASE_EXIT_CODE" -eq 0 ] && [ -s "$CASE_RESULT" ]; then
