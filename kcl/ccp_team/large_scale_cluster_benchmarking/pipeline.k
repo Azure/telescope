@@ -36,6 +36,8 @@ CREATE_ARGS=(
   --dns-name-prefix "${CLUSTER_NAME}-dns"
   --tier standard
   --assign-identity "$(createManagedIdentity.IDENTITY_ID)"
+  --enable-aad
+  --enable-azure-rbac
   --tags SkipAKSCluster=true
   --control-plane-scaling-size H8
   --nodepool-name system
