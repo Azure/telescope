@@ -117,6 +117,26 @@ exit 124
                         "serviceAccountName": name,
                         "restartPolicy": "Never",
                         "nodeSelector": {"kubernetes.io/os": "linux"},
+                        "tolerations": [{
+                            "key": "workload",
+                            "operator": "Equal",
+                            "value": "cl2",
+                            "effect": "NoSchedule",
+                        }],
+                        "affinity": {
+                            "nodeAffinity": {
+                                "preferredDuringSchedulingIgnoredDuringExecution": [{
+                                    "weight": 100,
+                                    "preference": {
+                                        "matchExpressions": [{
+                                            "key": "workload",
+                                            "operator": "In",
+                                            "values": ["cl2"],
+                                        }],
+                                    },
+                                }],
+                            },
+                        },
                         "containers": [{
                             "name": "cl2",
                             "image": image,

@@ -47,6 +47,22 @@ aks_cli_config_list = [
     }
     extra_node_pool = [
       {
+        name        = "cl2"
+        node_count  = 1
+        vm_size     = "Standard_D2ds_v4"
+        vm_set_type = "VirtualMachines"
+        optional_parameters = [
+          {
+            name  = "labels"
+            value = "workload=cl2"
+          },
+          {
+            name  = "node-taints"
+            value = "workload=cl2:NoSchedule"
+          }
+        ]
+      },
+      {
         name        = "userpool1"
         node_count  = 1
         vm_size     = "Standard_D2ds_v4"
