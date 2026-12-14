@@ -64,22 +64,7 @@ CREATE_ARGS=(
 # Azure Pipelines renders boolean parameters as True or False, so compare case-insensitively.
 [[ "\${{ parameters.enable_apiserver_vnet_integration }}" == [Tt][Rr][Uu][Ee] ]] && CREATE_ARGS+=(--enable-apiserver-vnet-integration --apiserver-subnet-id "$(createSubnet_apiserver.APISERVER_SUBNET_ID)")
 
-KEY_ID="\${{ parameters.kms_key_id }}"
-# Infrastructure encryption enables KMS v2 Plus.
-if [ "$KEY_ID" != "none" ]; then
-${azure.resolveKeyVaultResourceId(SUBSCRIPTION_ID, "$KEY_ID")}
-  # Infrastructure encryption requires a versionless CMK URI for automatic rotation.
-  if [[ "$KEY_ID" =~ ^https://[^/]+/keys/[^/]+/[^/]+$ ]]; then
-    KEY_ID="\${KEY_ID%/*}"
-    echo "Using versionless CMK key ID: $KEY_ID"
-  fi
-  CREATE_ARGS+=(
-    --enable-azure-keyvault-kms
-    --azure-keyvault-kms-key-id "$KEY_ID"
-    --azure-keyvault-kms-key-vault-resource-id "$KEY_VAULT_RESOURCE_ID"
-    --kms-infrastructure-encryption Enabled
-  )
-fi
+[[ "\${{ parameters.enable_kms }}" == [Tt][Rr][Uu][Ee] ]] && CREATE_ARGS+=(--kms-infrastructure-encryption Enabled)
 
 az aks create "\${CREATE_ARGS[@]}"
 """
@@ -135,10 +120,10 @@ output = ap.Pipeline {
             default = False
         }
         ap.Parameter {
-            name = "kms_key_id"
-            displayName = "CMK key URI (version is removed for infrastructure encryption; 'none' to disable)"
-            type = "string"
-            default = "none"
+            name = "enable_kms"
+            displayName = "Enable KMS infrastructure encryption with platform-managed keys (PMK)"
+            type = "boolean"
+            default = False
         }
     ]
 
@@ -243,13 +228,6 @@ output = ap.Pipeline {
                     VNET_NAME,
                     vmSize = "Standard_D4ds_v5"
                 ),
-                azure.GrantKeyVaultKmsAccess(
-                    SERVICE_CONNECTION,
-                    SUBSCRIPTION_ID,
-                    "\${{ parameters.kms_key_id }}",
-                    "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)",
-                    condition = "ne('\${{ parameters.kms_key_id }}', 'none')"
-                ),
                 azure.AzCli(
                     SERVICE_CONNECTION,
                     "Create AKS cluster",
@@ -345,13 +323,6 @@ output = ap.Pipeline {
 #   fi
 # done
 # """
-                # ),
-                # azure.RevokeKeyVaultKmsAccess(
-                #     SERVICE_CONNECTION,
-                #     SUBSCRIPTION_ID,
-                #     "\${{ parameters.kms_key_id }}",
-                #     "$(createManagedIdentity.IDENTITY_PRINCIPAL_ID)",
-                #     condition = "and(always(), ne('\${{ parameters.kms_key_id }}', 'none'), ne(variables['createManagedIdentity.IDENTITY_PRINCIPAL_ID'], ''))"
                 # ),
                 # azure.DeleteResourceGroup(
                 #     SERVICE_CONNECTION,
