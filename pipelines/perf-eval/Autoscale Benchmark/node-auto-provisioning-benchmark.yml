@@ -548,6 +548,7 @@ stages:
           engine: clusterloader2
           engine_input:
             image: "ghcr.io/azure/clusterloader2:v20250423"
+            test_load_balancers: true
           topology: karpenter
           matrix:
             large-scale-on-demand:

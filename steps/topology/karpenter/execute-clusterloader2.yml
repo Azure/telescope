@@ -10,8 +10,42 @@ parameters:
   default: {}
 
 steps:
+- ${{ if and(eq(parameters.cloud, 'azure'), eq(parameters.engine_input.test_load_balancers, true)) }}:
+  - bash: |
+      set -euo pipefail
+
+      kubectl create namespace nap-lb-test
+      echo "##vso[task.setvariable variable=NAP_LB_TEST_NAMESPACE_CREATED]true"
+
+      # For kubernetes-sigs/cloud-provider-azure#11423 we need node backend reconciliation, not pod traffic.
+      for i in {1..7}; do
+        cat <<EOF
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: nap-lb-$i
+        annotations:
+          service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+      spec:
+        type: LoadBalancer
+        externalTrafficPolicy: Cluster
+        ports:
+        - port: 80
+      EOF
+      done | kubectl --namespace nap-lb-test apply -f -
+
+      kubectl --namespace nap-lb-test wait --for='jsonpath={.status.loadBalancer.ingress}' \
+        service --all --timeout=10m
+    displayName: "Provision internal LoadBalancer Services for NAP scale testing"
+
 - template: /steps/engine/clusterloader2/autoscale/execute.yml
   parameters:
     cloud: ${{ parameters.cloud }}
     engine_input: ${{ parameters.engine_input }}
     region: ${{ parameters.regions[0] }}
+
+- ${{ if and(eq(parameters.cloud, 'azure'), eq(parameters.engine_input.test_load_balancers, true)) }}:
+  - bash: kubectl delete namespace nap-lb-test --ignore-not-found --timeout=5m
+    condition: and(always(), eq(variables['NAP_LB_TEST_NAMESPACE_CREATED'], 'true'))
+    displayName: "Remove NAP test LoadBalancer Services"
