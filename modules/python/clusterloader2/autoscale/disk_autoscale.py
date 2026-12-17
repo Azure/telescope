@@ -19,6 +19,7 @@ from kubernetes.client.exceptions import ApiException
 
 from clients.kubernetes_client import KubernetesClient
 from clusterloader2.autoscale.autoscale import _build_report_template
+from clusterloader2.autoscale.controller_monitor import ControllerMonitor
 from utils.logger_config import get_logger
 
 logger = get_logger(__name__)
@@ -41,7 +42,7 @@ NODE_TIMING_COLUMNS = (
 )
 
 
-def stage_targets(node_count, disks_per_node):
+def stage_targets(node_count, disks_per_node, pod_count=None):
     """Add 400-1000 pods per batch, capped at the target node disk capacity."""
     if not 2 <= node_count <= MAX_WORKLOAD_NODES or disks_per_node < 1:
         raise ValueError(
@@ -50,6 +51,11 @@ def stage_targets(node_count, disks_per_node):
         )
     replicas, previous_nodes = 1, 1
     capacity = node_count * disks_per_node
+    if pod_count is not None:
+        if not capacity - disks_per_node < pod_count <= capacity:
+            raise ValueError(f"{pod_count} pods do not require exactly {node_count} nodes "
+                             f"at the observed limit of {disks_per_node} disks per node")
+        capacity = pod_count
     while replicas < capacity:
         replicas = min(capacity, replicas + random.randint(400, 1000))
         expected_nodes = (replicas + disks_per_node - 1) // disks_per_node
@@ -489,8 +495,8 @@ def wait_for_stage(kube, namespace, selector, replicas, expected_nodes, limit,
 
 
 def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
-             timeout, batch_interval, report):
-    targets = iter(stage_targets(node_count, limit))
+             timeout, batch_interval, report, monitor=None):
+    targets = iter(stage_targets(node_count, limit, report["pod_count"]))
     target = next(targets, None)
     previous_replicas = 1
     next_request = time.monotonic()
@@ -509,6 +515,8 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
         "deletions": [],
     }
     while True:
+        if monitor:
+            monitor.check()
         now = time.monotonic()
         pods = None
         backlog = 0
@@ -605,7 +613,7 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
         all_ready = (
             target is None and len(nodes) == node_count
             and all(is_ready(node) and not node.spec.unschedulable for node in nodes)
-            and len(pods) == node_count * limit
+            and len(pods) == report["pod_count"]
             and all(pod.status.phase == "Running" and is_ready(pod) for pod in pods)
         )
         if all_ready and evidence is not None:
@@ -615,7 +623,7 @@ def run_ramp(kube, namespace, selector, node_count, limit, old_nodes,
             if any(disk_limit(kube, name) != limit for name in node_names):
                 raise ValueError("Workload nodes advertise different disk limits")
             report["final_pods_per_node"] = verify_disks(
-                kube, namespace, pods, node_names, limit, full=True
+                kube, namespace, pods, node_names, limit, full=len(pods) == node_count * limit
             )
             report["ramp_all_pods_storage_ready_seconds"] = observed - stages[0][1]
             for stage, _ in stages:
@@ -684,10 +692,11 @@ def cleanup(kube, namespace, selector, timeout, storage_timeout, result_file):
 
 
 def execute(kube, node_count, selector, storage_class, timeout, down_timeout,
-            storage_timeout, report_file, batch_interval=0):
+            storage_timeout, report_file, batch_interval=0, pod_count=None, monitor_controller=False):
     report = {"result": "failure", "stages": [], "node_count": node_count}
     namespace = f"autoscale-disk-{uuid.uuid4().hex[:12]}"
     created = False
+    monitor = None
     try:
         if node_count is None or not 2 <= node_count <= MAX_WORKLOAD_NODES:
             raise ValueError(
@@ -712,6 +721,12 @@ def execute(kube, node_count, selector, storage_class, timeout, down_timeout,
             for key, value in (part.split("=", 1) for part in selector.split(","))
         }
         manifest["spec"]["volumeClaimTemplates"][0]["spec"]["storageClassName"] = storage_class
+        if monitor_controller:
+            if not batch_interval:
+                raise ValueError("Controller monitoring requires a timed ramp")
+            controller = ControllerMonitor(kube, Path(report_file).parent, report)
+            controller.start()
+            monitor = controller
         kube.api.create_namespace({"metadata": {"name": namespace}})
         created = True
         kube.app.create_namespaced_stateful_set(namespace, manifest)
@@ -752,17 +767,19 @@ def execute(kube, node_count, selector, storage_class, timeout, down_timeout,
         limit = bootstrap["disks_per_node"]
         report.update(
             node_count=node_count, disks_per_node=limit,
-            pod_count=node_count * limit,
+            pod_count=node_count * limit if pod_count is None else pod_count,
         )
+        if monitor:
+            monitor.require_span()
         if batch_interval:
             report["batch_interval_seconds"] = batch_interval
             run_ramp(
                 kube, namespace, selector, node_count, limit, old_nodes,
-                timeout, batch_interval, report,
+                timeout, batch_interval, report, monitor,
             )
         else:
             previous_replicas = 1
-            for expected_nodes, replicas, overflow in stage_targets(node_count, limit):
+            for expected_nodes, replicas, overflow in stage_targets(node_count, limit, pod_count):
                 _, old_nodes = run_stage(
                     expected_nodes, replicas, overflow, limit, old_nodes, previous_replicas
                 )
@@ -795,7 +812,11 @@ def execute(kube, node_count, selector, storage_class, timeout, down_timeout,
         finally:
             Path(report_file).parent.mkdir(parents=True, exist_ok=True)
             try:
-                write_timing_tables(report, report_file)
+                try:
+                    if monitor:
+                        monitor.finish()
+                finally:
+                    write_timing_tables(report, report_file)
             except OSError as error:
                 report["result"] = "failure"
                 report["timing_export_error"] = str(error)
@@ -825,6 +846,8 @@ def main():
     subparsers = parser.add_subparsers(dest="command", required=True)
     run = subparsers.add_parser("execute")
     run.add_argument("--node-count", type=int, default=10)
+    run.add_argument("--pod-count", type=int)
+    run.add_argument("--monitor-controller", action="store_true")
     run.add_argument("--selector", default="cas=dedicated")
     run.add_argument("--storage-class", default="managed-csi")
     run.add_argument("--timeout-seconds", type=int, default=1800)
@@ -838,11 +861,14 @@ def main():
     gather.add_argument("--result-file", required=True)
     args = parser.parse_args()
     if args.command == "execute":
+        if args.pod_count is not None and (not args.monitor_controller or args.pod_count < 1):
+            parser.error("--pod-count must be positive and requires --monitor-controller")
         execute(
             KubernetesClient(os.path.expanduser("~/.kube/config")),
             args.node_count, args.selector, args.storage_class, args.timeout_seconds,
             args.scale_down_timeout_seconds, args.storage_cleanup_timeout_minutes,
             args.report_file, batch_interval=args.batch_interval_seconds,
+            pod_count=args.pod_count, monitor_controller=args.monitor_controller,
         )
     else:
         collect(args.report_file, args.result_file)

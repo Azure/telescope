@@ -10,6 +10,7 @@ aks_config_list = [
     dns_prefix                         = "csiscale"
     subnet_name                        = "aks-network"
     sku_tier                           = "Standard"
+    kubernetes_version                 = "1.36"
     grant_current_client_cluster_admin = true
     oidc_issuer_enabled                = true
     workload_identity_enabled          = true
@@ -37,64 +38,23 @@ aks_config_list = [
         name                 = "csipool1"
         node_count           = 0
         min_count            = 0
-        max_count            = 1000
+        max_count            = 157
         auto_scaling_enabled = true
-        vm_size              = "Standard_D2ds_v5"
-        max_pods             = 30
+        vm_size              = "Standard_D16ds_v5"
+        max_pods             = 64
         node_labels          = { "cas" = "dedicated" }
       },
       {
         name                 = "csipool2"
         node_count           = 0
         min_count            = 0
-        max_count            = 1000
+        max_count            = 156
         auto_scaling_enabled = true
-        vm_size              = "Standard_D2ds_v5"
-        max_pods             = 30
-        node_labels          = { "cas" = "dedicated" }
-      },
-      {
-        name                 = "csipool3"
-        node_count           = 0
-        min_count            = 0
-        max_count            = 1000
-        auto_scaling_enabled = true
-        vm_size              = "Standard_D2ds_v5"
-        max_pods             = 30
-        node_labels          = { "cas" = "dedicated" }
-      },
-      {
-        name                 = "csipool4"
-        node_count           = 0
-        min_count            = 0
-        max_count            = 1000
-        auto_scaling_enabled = true
-        vm_size              = "Standard_D2_v5"
-        max_pods             = 30
-        node_labels          = { "cas" = "dedicated" }
-      },
-      {
-        name                 = "csipool5"
-        node_count           = 0
-        min_count            = 0
-        max_count            = 1000
-        auto_scaling_enabled = true
-        vm_size              = "Standard_D2_v5"
-        max_pods             = 30
-        node_labels          = { "cas" = "dedicated" }
-      },
-      {
-        name                 = "csipool6"
-        node_count           = 0
-        min_count            = 0
-        max_count            = 1000
-        auto_scaling_enabled = true
-        vm_size              = "Standard_D2_v5"
-        max_pods             = 30
+        vm_size              = "Standard_D16_v5"
+        max_pods             = 64
         node_labels          = { "cas" = "dedicated" }
       }
     ]
-    kubernetes_version = "1.36"
     auto_scaler_profile = {
       scale_down_delay_after_add     = "5m"
       scale_down_delay_after_failure = "2m"

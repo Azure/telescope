@@ -46,6 +46,8 @@ steps:
         --set windows.enabled=false \
         --set serviceAccount.create=false \
         --set-string 'controller.podLabels.azure\.workload\.identity/use=true' \
+        --set controller.otelTracing.enabled=true \
+        --set-string controller.otelTracing.otelExporterEndpoint="" \
         --set-string image.azuredisk.repository="${DRIVER_IMAGE%:*}" \
         --set-string image.azuredisk.tag="${DRIVER_IMAGE##*:}"
       for resource in deployment/csi-azuredisk-controller daemonset/csi-azuredisk-node; do
@@ -79,7 +81,12 @@ steps:
 
 - script: |
     set -euo pipefail
+    options=()
+    if [[ "$CONTROLLER_TEST_PODS" != 0 ]]; then
+      options+=(--pod-count "$CONTROLLER_TEST_PODS" --monitor-controller)
+    fi
     PYTHONPATH="$PWD" python3 -m clusterloader2.autoscale.disk_autoscale execute \
+      "${options[@]}" \
       --node-count "$NODE_COUNT" \
       --selector "$NODE_LABEL_SELECTOR" \
       --storage-class "$STORAGE_CLASS" \
@@ -89,6 +96,8 @@ steps:
       --storage-cleanup-timeout-minutes "$STORAGE_CLEANUP_TIMEOUT" \
       --report-file "$TEST_RESULTS_DIR/disk-autoscale.json"
   workingDirectory: modules/python
+  env:
+    CONTROLLER_TEST_PODS: ${{ coalesce(parameters.engine_input.pod_count, '0') }}
   displayName: Verify disk-bound node autoscaling
 
 - script: |

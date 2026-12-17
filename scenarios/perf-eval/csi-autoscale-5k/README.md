@@ -23,26 +23,48 @@ Ready only after reading back its own data from the mounted disk.
 | Minimum batch interval | **20 minutes**, extended while unassigned Pending pods exceed 300 |
 
 The pod target is `4995 * live disk limit`, not a hard-coded 19,980.
-Both the benchmark and manual qualification pipelines use this workload-node
-target; smaller manual runs can request fewer nodes.
+The scheduled benchmark and the default manual run use this workload-node target.
 
 ### Manual OpenTelemetry build
 
 In [new-pipeline-test.yml](../../../pipelines/system/new-pipeline-test.yml),
-select **Use the OpenTelemetry Azure Disk CSI build** to replace the managed
-driver on the disposable test cluster before the workload starts. The default
-and scheduled runs keep the AKS driver. The switch does not reduce node count.
+select **Test 10,000 disks with controller OpenTelemetry logging** to replace
+the managed driver on the disposable test cluster. The default and scheduled
+runs keep the AKS driver. The [manual profile](terraform-inputs/controller-oom.tfvars)
+starts both workload pools at zero and caps them at 157 D16ds_v5 and 156 D16_v5
+nodes. Each node allows 64 pods including system pods. The test needs 32 CSI
+slots per node and exactly 10,000 unique attached disks, not all 10,016 slots.
+It verifies scale-up evidence, readiness and placement before cleanup, without
+a sustained soak. This tests the controller, not 50 disks on each node.
 
 The agent needs Helm and permission to update AKS. Nodes must already be able
 to pull from `azdiskdrivertest.azurecr.io`; the pipeline does not grant access.
-The custom profile enables AKS OIDC and workload identity. Terraform creates
+The manual profile enables AKS OIDC and workload identity. Terraform creates
 a dedicated identity federated only to `kube-system:csi-azuredisk-controller-sa`
-and assigns Virtual Machine Contributor on the AKS node resource group.
-The service connection must be able to create the identity, federation and
-role assignment. Kubelet permissions are unchanged.
+and assigns **Virtual Machine Contributor** on the AKS node resource group
+for disk lifecycle and VMSS attachments. The service connection must be able
+to create the identity, federation and role assignment. Kubelet permissions
+are unchanged. Installation checks identity injection on each controller.
 
-The step checks both Linux driver rollouts and image references. It does not
-configure a telemetry collector or enable the chart's tracing flags.
+The step checks both Linux driver rollouts and image references. Only the
+controller enables tracing, with the OTLP endpoint cleared for klog export.
+After the first pod is ready the runner allows 60 seconds to see a create or
+attach span with trace and span IDs before continuing the ramp.
+
+From bootstrap through cleanup the runner polls controller status, logs and
+Metrics API usage approximately every 15 seconds. The published artifact
+includes `controller-otel-spans.log.gz`, `controller-events.jsonl` (UTC samples,
+requested pod count, metrics errors and OOM terminations), and terminated
+container logs when available. An observed controller or sidecar OOM fails
+the run. Polling may miss rapid restarts, deleted pods or rotated logs.
+
+For 50,000 disks, change the manual `pod_count` to 50000, `node_count` to
+1563, and pool maxima to 782 and 781. Allow 12,552 DDSv5 and 12,496 Dv5
+vCPUs including the five system nodes, plus operational headroom. Confirm
+disk quota beyond 50,000 for the selected SKU, network capacity, and agent
+memory for full-cluster lists. Revisit the 48-hour job and 60-hour deletion
+limits: 125 batches at minimum batch size require over 41 hours between
+first and last requests before backlog delays, final readiness and cleanup.
 
 ### Cluster-limit warning
 

@@ -2,7 +2,7 @@ trigger: none
 
 parameters:
 - name: use_custom_disk_driver
-  displayName: Use the OpenTelemetry Azure Disk CSI build
+  displayName: Test 10,000 disks with controller OpenTelemetry logging
   type: boolean
   default: false
 
@@ -33,10 +33,14 @@ stages:
         image: ghcr.io/azure/clusterloader2:v20250423
         ${{ if parameters.use_custom_disk_driver }}:
           disk_driver_image: azdiskdrivertest.azurecr.io/srranjan/azuredisk-csi:telescope-30803ed17-20261217T064118Z
+          pod_count: 10000
       topology: csi-autoscale
       matrix:
-        disk_limit_autoscale_4995_nodes:
-          node_count: 4995
+        disk_limit_autoscale:
+          ${{ if parameters.use_custom_disk_driver }}:
+            node_count: 313
+          ${{ else }}:
+            node_count: 4995
           scale_up_timeout_seconds: 18000
           scale_down_timeout_seconds: 21600
           storage_cleanup_timeout: 360

@@ -1,3 +1,4 @@
+import gzip
 import json
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
@@ -8,6 +9,68 @@ from kubernetes.client.exceptions import ApiException
 
 from clusterloader2.autoscale import disk_autoscale as disk
 from tests.test_disk_autoscale import cluster, node, pod
+
+
+@pytest.mark.parametrize("target,nodes", [(10000, 313), (50000, 1563)])
+def test_partial_last_node(target, nodes):
+    stages = list(disk.stage_targets(nodes, 32, target))
+    assert stages[-1][:2] == (nodes, target)
+    assert all(replicas <= target for _, replicas, _ in stages)
+    with pytest.raises(ValueError, match="observed limit"):
+        list(disk.stage_targets(nodes, 31, target))
+
+
+@patch.object(disk, "cleanup", return_value={})
+def test_partial_ramp(_cleanup, tmp_path, ramp_clock):
+    report = disk.execute(cluster(4), 20, "cas=dedicated", "managed-csi", 30, 30, 1,
+                          tmp_path / "report.json", batch_interval=1200, pod_count=78)
+    assert report["pod_count"] == 78
+    assert sorted(report["final_pods_per_node"].values()) == [2] + [4] * 19
+
+
+@patch.object(disk, "cleanup", return_value={})
+@patch.object(disk, "ControllerMonitor")
+def test_missing_span_blocks_ramp(monitor, cleanup, tmp_path, ramp_clock):
+    kube = cluster(4)
+    monitor.return_value.require_span.side_effect = RuntimeError("missing span")
+    with pytest.raises(RuntimeError, match="missing span"):
+        disk.execute(kube, 20, "cas=dedicated", "managed-csi", 30, 30, 1,
+                     tmp_path / "report.json", batch_interval=1200, monitor_controller=True)
+    kube.app.patch_namespaced_stateful_set_scale.assert_called_once()
+    cleanup.assert_called_once()
+    monitor.return_value.finish.assert_called_once()
+
+
+def test_controller_evidence(tmp_path):
+    kube = cluster()
+    report = {"stages": [{"replicas": 10000}]}
+    monitor = disk.ControllerMonitor(kube, tmp_path, report)
+    driver = Obj(name="azuredisk", args=["--enable-otel-tracing=true"], env=[])
+    status = Obj(container_statuses=[])
+    controller = Obj(metadata=Obj(name="controller", uid="uid"),
+                     spec=Obj(containers=[driver]), status=status)
+    kube.api.list_namespaced_pod.side_effect = None
+    kube.api.list_namespaced_pod.return_value = Obj(items=[controller])
+    line = ('2026-01-01T00:00:00Z "otel trace span" span="csi.v1.Controller/CreateVolume" '
+            f'traceID="{"a"*32}" spanID="{"b"*16}"')
+    kube.api.read_namespaced_pod_log.side_effect = lambda *a, **kw: (
+        "prior logs" if kw.get("previous") else line)
+    ended = Obj(reason="OOMKilled", finished_at="2026-01-01T00:00:01Z",
+                to_dict=lambda: {"reason": "OOMKilled", "finished_at": "2026-01-01T00:00:01Z"})
+    with patch.object(monitor.metrics, "list_namespaced_custom_object", return_value={"items": []}):
+        monitor.sample()
+        assert monitor.span.is_set()
+        status.container_statuses = [Obj(last_state=Obj(terminated=ended), state=None,
+                                         restart_count=1, name="azuredisk")]
+        monitor.start()
+        with pytest.raises(RuntimeError, match="OOMKilled"):
+            monitor.finish()
+    assert report["controller_oom_count"] == 1
+    assert report["result"] == "failure"
+    assert (tmp_path / "controller-azuredisk-1.log").read_text() == "prior logs"
+    assert json.loads((tmp_path / "controller-events.jsonl").read_text())["requested_pods"] == 10000
+    with gzip.open(tmp_path / "controller-otel-spans.log.gz", "rt") as spans:
+        assert spans.read().splitlines() == ["controller " + line]
 
 
 @pytest.fixture(name="ramp_clock")
@@ -220,7 +283,9 @@ def test_cli_batch_interval(_client, execute, monkeypatch):
         "--batch-interval-seconds", "900",
     ])
     disk.main()
-    assert execute.call_args.kwargs == {"batch_interval": 900}
+    assert execute.call_args.kwargs == {
+        "batch_interval": 900, "pod_count": None, "monitor_controller": False,
+    }
 
 
 def test_execute_rejects_negative_batch_interval(tmp_path):

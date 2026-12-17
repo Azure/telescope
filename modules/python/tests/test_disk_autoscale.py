@@ -188,10 +188,13 @@ def test_cli_targets(_client, execute, monkeypatch, target, node_count):
     ])
     disk.main()
     assert execute.call_args.args[1] == node_count
-    assert execute.call_args.kwargs == {"batch_interval": 0}
+    assert execute.call_args.kwargs == {
+        "batch_interval": 0, "pod_count": None, "monitor_controller": False,
+    }
 
 
-def test_cli_rejects_pod_target(monkeypatch):
+@patch.object(disk, "KubernetesClient")
+def test_cli_rejects_pod_target_without_monitor(client, monkeypatch):
     monkeypatch.setattr("sys.argv", [
         "disk_autoscale", "execute", "--report-file", "report.json",
         "--pod-count", "5000",
@@ -199,6 +202,7 @@ def test_cli_rejects_pod_target(monkeypatch):
     with pytest.raises(SystemExit) as error:
         disk.main()
     assert error.value.code == 2
+    client.assert_not_called()
 
 
 @pytest.mark.parametrize("drivers", [
