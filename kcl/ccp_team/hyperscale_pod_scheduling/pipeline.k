@@ -9,7 +9,7 @@ import lib.steps.k8s
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
 LOCATION = "southeastasia"
-NODE_COUNTS = {"H2": 2000, "H4": 4000, "H8": 4000}
+NODE_COUNTS = {"H2": 1000, "H4": 2000, "H8": 4000}
 KWOK_NODES_PER_CONTROLLER = 100
 makeKwokPool = lambda nodeCount: int -> azure.NodePool {
     azure.NodePool {
