@@ -9,7 +9,7 @@ import lib.steps.k8s
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
 LOCATION = "southeastasia"
-NODE_COUNTS = {"H2": 2000, "H4": 4000, "H8": 8000}
+NODE_COUNTS = {"H2": 2000, "H4": 4000, "H8": 4000}
 KWOK_NODES_PER_CONTROLLER = 100
 makeKwokPool = lambda nodeCount: int -> azure.NodePool {
     azure.NodePool {
@@ -117,6 +117,8 @@ az aks create \\
                 "node-selector": "kwok=true"
                 "node-lease-duration-seconds": "100"
                 "pod-play-stage-parallelism": "500"
+                "node-pods": "250"
+                "node-create-workers": "8"
               }),
             k8s.RunClusterLoader2(
                 CL2_NAMESPACE,
