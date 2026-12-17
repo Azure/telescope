@@ -339,6 +339,7 @@ variable "aks_config_list" {
     sku_tier                           = string
     support_plan                       = optional(string, "KubernetesOfficial")
     grant_current_client_cluster_admin = optional(bool, false)
+    disk_controller_identity_enabled   = optional(bool, false)
     default_node_pool = object({
       name                         = string
       subnet_name                  = optional(string)

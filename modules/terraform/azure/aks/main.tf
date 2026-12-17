@@ -166,6 +166,38 @@ resource "azurerm_kubernetes_cluster" "aks" {
   }
 }
 
+resource "azurerm_user_assigned_identity" "disk_controller" {
+  count               = var.aks_config.disk_controller_identity_enabled ? 1 : 0
+  name                = "${local.name}-disk-controller"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  tags                = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = var.aks_config.oidc_issuer_enabled && var.aks_config.workload_identity_enabled
+      error_message = "Azure Disk controller identity requires AKS OIDC and workload identity."
+    }
+  }
+}
+
+resource "azurerm_federated_identity_credential" "disk_controller" {
+  count                     = var.aks_config.disk_controller_identity_enabled ? 1 : 0
+  name                      = "disk-controller"
+  user_assigned_identity_id = azurerm_user_assigned_identity.disk_controller[0].id
+  issuer                    = azurerm_kubernetes_cluster.aks.oidc_issuer_url
+  subject                   = "system:serviceaccount:kube-system:csi-azuredisk-controller-sa"
+  audience                  = ["api://AzureADTokenExchange"]
+}
+
+resource "azurerm_role_assignment" "disk_controller" {
+  count                            = var.aks_config.disk_controller_identity_enabled ? 1 : 0
+  scope                            = azurerm_kubernetes_cluster.aks.node_resource_group_id
+  role_definition_name             = "Virtual Machine Contributor"
+  principal_id                     = azurerm_user_assigned_identity.disk_controller[0].principal_id
+  skip_service_principal_aad_check = true
+}
+
 resource "azurerm_role_assignment" "current_client_cluster_admin" {
   count = var.aks_config.grant_current_client_cluster_admin ? 1 : 0
 

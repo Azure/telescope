@@ -26,6 +26,24 @@ The pod target is `4995 * live disk limit`, not a hard-coded 19,980.
 Both the benchmark and manual qualification pipelines use this workload-node
 target; smaller manual runs can request fewer nodes.
 
+### Manual OpenTelemetry build
+
+In [new-pipeline-test.yml](../../../pipelines/system/new-pipeline-test.yml),
+select **Use the OpenTelemetry Azure Disk CSI build** to replace the managed
+driver on the disposable test cluster before the workload starts. The default
+and scheduled runs keep the AKS driver. The switch does not reduce node count.
+
+The agent needs Helm and permission to update AKS. Nodes must already be able
+to pull from `azdiskdrivertest.azurecr.io`; the pipeline does not grant access.
+The custom profile enables AKS OIDC and workload identity. Terraform creates
+a dedicated identity federated only to `kube-system:csi-azuredisk-controller-sa`
+and assigns Virtual Machine Contributor on the AKS node resource group.
+The service connection must be able to create the identity, federation and
+role assignment. Kubelet permissions are unchanged.
+
+The step checks both Linux driver rollouts and image references. It does not
+configure a telemetry collector or enable the chart's tracing flags.
+
 ### Cluster-limit warning
 
 AKS documents a [5,000-node maximum across all pools](https://learn.microsoft.com/en-us/azure/aks/quotas-skus-regions),

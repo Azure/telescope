@@ -1,5 +1,11 @@
 trigger: none
 
+parameters:
+- name: use_custom_disk_driver
+  displayName: Use the OpenTelemetry Azure Disk CSI build
+  type: boolean
+  default: false
+
 pool:
   name: 'AKS-Telescope-Airlock'
 
@@ -18,10 +24,15 @@ stages:
       regions:
       - australiaeast
       terraform_input_file_mapping:
-      - australiaeast: scenarios/perf-eval/csi-autoscale-5k/terraform-inputs/azure.tfvars
+      - ${{ if parameters.use_custom_disk_driver }}:
+          australiaeast: scenarios/perf-eval/csi-autoscale-5k/terraform-inputs/controller-oom.tfvars
+        ${{ else }}:
+          australiaeast: scenarios/perf-eval/csi-autoscale-5k/terraform-inputs/azure.tfvars
       engine: clusterloader2
       engine_input:
         image: ghcr.io/azure/clusterloader2:v20250423
+        ${{ if parameters.use_custom_disk_driver }}:
+          disk_driver_image: azdiskdrivertest.azurecr.io/srranjan/azuredisk-csi:telescope-30803ed17-20261217T064118Z
       topology: csi-autoscale
       matrix:
         disk_limit_autoscale_4995_nodes:

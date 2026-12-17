@@ -10,6 +10,73 @@ parameters:
   default: {}
 
 steps:
+- ${{ if parameters.engine_input.disk_driver_image }}:
+  - script: |
+      set -euo pipefail
+      aks_id=$(az resource list --resource-type Microsoft.ContainerService/managedClusters \
+        --location "$REGION" --query "[?tags.run_id == '$RUN_ID' && tags.role == 'cas'].id" -o tsv)
+      if [[ -z "$aks_id" || "$aks_id" == *$'\n'* || "${aks_id##*/}" != "$(kubectl config current-context)" ]]; then
+        echo "##vso[task.logissue type=error;] Expected one run-specific AKS cluster matching the current context."
+        exit 1
+      fi
+
+      # AKS can remove its storage classes when disabling the managed driver.
+      storage=$(kubectl get storageclass "$STORAGE_CLASS" -o json | python3 -c '
+      import json, sys
+      sc = json.load(sys.stdin)
+      sc["metadata"] = {"name": sc["metadata"]["name"]}
+      print(json.dumps(sc))')
+      aks_rg=$(cut -d/ -f5 <<< "$aks_id")
+      client_id=$(az identity show -g "$aks_rg" -n "${aks_id##*/}-disk-controller" --query clientId -o tsv)
+      [[ -n "$client_id" ]] || { echo "Missing Azure Disk controller identity"; exit 1; }
+      az aks update --resource-group "$aks_rg" --name "${aks_id##*/}" --disable-disk-driver --yes -o none
+      kubectl wait --for=delete --timeout=5m \
+        daemonset/csi-azuredisk-node csidriver/disk.csi.azure.com -n kube-system
+
+      # The chart's global workloadIdentity setting also labels the node DaemonSet.
+      for account in csi-azuredisk-controller-sa csi-azuredisk-node-sa; do
+        kubectl -n kube-system create serviceaccount "$account" --dry-run=client -o yaml | kubectl apply -f -
+      done
+      kubectl -n kube-system annotate serviceaccount csi-azuredisk-controller-sa \
+        azure.workload.identity/client-id="$client_id" --overwrite
+
+      helm install telescope-azuredisk azuredisk-csi-driver \
+        --repo https://raw.githubusercontent.com/kubernetes-sigs/azuredisk-csi-driver/master/charts \
+        --version 1.34.0 --namespace kube-system --wait --timeout 10m \
+        --set windows.enabled=false \
+        --set serviceAccount.create=false \
+        --set-string 'controller.podLabels.azure\.workload\.identity/use=true' \
+        --set-string image.azuredisk.repository="${DRIVER_IMAGE%:*}" \
+        --set-string image.azuredisk.tag="${DRIVER_IMAGE##*:}"
+      for resource in deployment/csi-azuredisk-controller daemonset/csi-azuredisk-node; do
+        kubectl -n kube-system rollout status "$resource" --timeout=5m
+        image=$(kubectl -n kube-system get "$resource" \
+          -o jsonpath='{.spec.template.spec.containers[?(@.name=="azuredisk")].image}')
+        if [[ "$image" != "$DRIVER_IMAGE" ]]; then
+          echo "##vso[task.logissue type=error;] Unexpected driver image on $resource: $image"
+          exit 1
+        fi
+      done
+      kubectl -n kube-system get pods -l app=csi-azuredisk-controller -o json | python3 -c '
+      import json, sys
+      pods = json.load(sys.stdin)["items"]
+      if not pods:
+          sys.exit("No Azure Disk controller pods")
+      for pod in pods:
+          driver = next(c for c in pod["spec"]["containers"] if c["name"] == "azuredisk")
+          env = {e["name"]: e.get("value") for e in driver.get("env", [])}
+          if env.get("AZURE_CLIENT_ID") != sys.argv[1] or not env.get("AZURE_FEDERATED_TOKEN_FILE"):
+              sys.exit("Controller workload identity injection failed: " + pod["metadata"]["name"])
+      ' "$client_id"
+      existing=$(kubectl get storageclass "$STORAGE_CLASS" --ignore-not-found -o name)
+      if [[ -z "$existing" ]]; then
+        kubectl create -f - <<< "$storage"
+      fi
+    displayName: Install and verify custom Azure Disk CSI driver
+    env:
+      DRIVER_IMAGE: ${{ parameters.engine_input.disk_driver_image }}
+      REGION: ${{ parameters.regions[0] }}
+
 - script: |
     set -euo pipefail
     PYTHONPATH="$PWD" python3 -m clusterloader2.autoscale.disk_autoscale execute \
