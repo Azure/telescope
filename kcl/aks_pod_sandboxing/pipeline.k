@@ -1,6 +1,5 @@
 import azure_pipelines.ap
 import azure_pipelines.ap.jobs.job
-import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
 import lib.steps.common
@@ -72,11 +71,7 @@ output = ap.Pipeline {
             timeoutInMinutes = 90
             steps = [
                 common.SetRunId(),
-                steps.Task {
-                    task = "KubeloginInstaller@0"
-                    displayName = "Install kubelogin"
-                    inputs.kubeloginVersion = "latest"
-                },
+                common.InstallKubeLogin(),
                 azure.Login(
                     const.DEFAULT_SUBSCRIPTION_ID,
                     LOCATION),
