@@ -11,7 +11,7 @@ steps:
   displayName: Test authenticated kubelogin install
   inputs:
     kubeloginVersion: 'latest'
-    gitHubConnection: 'telescope (1)'
+    gitHubConnection: 'telescope'
   env:
     USE_AUTHORIZATION_FOR_API_CALL: 'true'
 
