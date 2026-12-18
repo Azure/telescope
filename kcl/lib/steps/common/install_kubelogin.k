@@ -1,6 +1,6 @@
 import azure_pipelines.ap.steps
 
-InstallKubeLogin = lambda -> steps.Step {
+InstallKubeLogin = lambda -> steps.Bash {
     steps.Bash {
         bash = """\
 set -euo pipefail
