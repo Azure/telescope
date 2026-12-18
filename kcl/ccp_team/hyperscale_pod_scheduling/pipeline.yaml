@@ -252,7 +252,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action create   --node-count 1800   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action create   --node-count 1800   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Create KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -263,7 +263,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action validate   --node-count 1800   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action validate   --node-count 1800   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Validate KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -609,7 +609,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action create   --node-count 3600   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action create   --node-count 3600   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Create KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -620,7 +620,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action validate   --node-count 3600   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action validate   --node-count 3600   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Validate KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -966,7 +966,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action create   --node-count 7200   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action create   --node-count 7200   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Create KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -977,7 +977,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action validate   --node-count 7200   --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action validate   --node-count 7200   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Validate KWOK Nodes
     - task: AzureCLI@2
       inputs:

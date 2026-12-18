@@ -108,6 +108,7 @@ az aks create \\
             *k8s.CreateKwokNodes(
               nodeCount,
               params = {
+                "kwok-release": "v0.8.0"
                 "node-manifest-path": "$(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml"
                 "nodes-per-controller": "${KWOK_NODES_PER_CONTROLLER}"
                 "node-selector": "kwok=true"
