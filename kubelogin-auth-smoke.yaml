@@ -1,0 +1,19 @@
+trigger: none
+pr: none
+pool: AKS-Telescope-Airlock
+
+variables:
+  system.debug: 'true'
+
+steps:
+- checkout: none
+- task: KubeloginInstaller@0
+  displayName: Test authenticated kubelogin install
+  inputs:
+    kubeloginVersion: 'latest'
+    gitHubConnection: 'telescope (1)'
+  env:
+    USE_AUTHORIZATION_FOR_API_CALL: 'true'
+
+- bash: kubelogin --version
+  displayName: Verify kubelogin on PATH
