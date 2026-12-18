@@ -25,6 +25,7 @@ from utils.logger_config import setup_logging
 from utils.retries import execute_with_retries
 
 
+DEFAULT_KWOK_RELEASE = "v0.8.0"
 NODE_CREATE_INTERVAL_SECONDS = 0.05
 NODE_CREATE_REPORT_INTERVAL_SECONDS = 10
 DEFAULT_NODE_CREATE_WORKERS = 1
@@ -50,7 +51,7 @@ DEFAULT_CONTROLLER_MEMORY_LIMIT = "10Gi"
 class KWOK(ABC):
     """Abstract base class for KWOK (Kubernetes WithOut Kubelet) components."""
     kwok_repo: str = "kubernetes-sigs/kwok"
-    kwok_release: str = None
+    kwok_release: str = DEFAULT_KWOK_RELEASE
     enable_metrics: bool = False
     kwok_config_path: str = "kwok/config/kwok-config.yaml"
     node_selector: str = DEFAULT_NODE_SELECTOR
@@ -73,14 +74,6 @@ class KWOK(ABC):
     def _controller_name(controller_index):
         """Build a deterministic controller deployment name."""
         return f"kwok-controller-{controller_index}"
-
-    def fetch_latest_release(self):
-        """Fetch the latest KWOK release version from GitHub."""
-        response = requests.get(
-            f"https://api.github.com/repos/{self.kwok_repo}/releases/latest", timeout=10
-        )
-        response.raise_for_status()
-        return response.json().get("tag_name")
 
     def _bootstrap_kwok(self, kwok_release, enable_metrics):
         """Apply the shared KWOK bootstrap manifests and replace the configmap.
@@ -371,7 +364,7 @@ class Node(KWOK):
 
     def create(self):
         try:
-            self.kwok_release = self.kwok_release or self.fetch_latest_release()
+            self.kwok_release = self.kwok_release or DEFAULT_KWOK_RELEASE
             print(f"Using KWOK_RELEASE={self.kwok_release}")
 
             controller_deployment_base = self._bootstrap_kwok(self.kwok_release, self.enable_metrics)
@@ -808,8 +801,8 @@ def main():
     parser.add_argument(
         "--kwok-release",
         type=str,
-        default="",
-        help="KWOK release version to use (default: latest).",
+        default=DEFAULT_KWOK_RELEASE,
+        help="KWOK release version to use (default: %(default)s).",
     )
     parser.add_argument(
         "--enable-metrics",

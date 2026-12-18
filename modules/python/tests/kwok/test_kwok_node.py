@@ -682,7 +682,7 @@ class TestNodeCreation(unittest.TestCase):
         deployment.update(apiVersion="apps/v1", kind="Deployment")
         response = MagicMock(text=yaml.safe_dump(deployment))
         self.addCleanup(patch.stopall)
-        patch("kwok.kwok.requests.get", return_value=response).start()
+        self.get = patch("kwok.kwok.requests.get", return_value=response).start()
         self.sleep = patch("kwok.kwok.time.sleep").start()
         self.output = patch("builtins.print").start()
 
@@ -693,7 +693,26 @@ class TestNodeCreation(unittest.TestCase):
         return dict(replacements)
 
     def make_node(self, **kwargs):
-        return Node(kwok_release="v0.7.0", k8s_client=self.k8s_client, **kwargs)
+        return Node(k8s_client=self.k8s_client, **kwargs)
+
+    def test_default_release_download(self):
+        self.make_node(node_count=1).create()
+        self.get.assert_called_once_with(
+            "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/kwok.yaml",
+            timeout=30,
+        )
+
+    def test_cli_release_download(self):
+        for options, release in [([], "v0.8.0"), (["--kwok-release", "v0.7.0"], "v0.7.0")]:
+            with self.subTest(release=release), patch("sys.argv", ["kwok", "--action", "create", *options]):
+                self.get.reset_mock()
+                self.get.return_value.raise_for_status.side_effect = RuntimeError("download stopped")
+                with self.assertRaisesRegex(RuntimeError, "download stopped"):
+                    main()
+                self.get.assert_called_once_with(
+                    f"https://github.com/kubernetes-sigs/kwok/releases/download/{release}/kwok.yaml",
+                    timeout=30,
+                )
 
     def test_sequential_defaults_and_dra_order(self):
         node = self.make_node(node_count=3, enable_dra=True, node_create_qps=0.1)
