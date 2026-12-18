@@ -16,12 +16,14 @@ steps:
 
     echo "Installing kubelogin if not present..."
     if ! command -v kubelogin &> /dev/null; then
+      # Avoid GitHub API rate limits when resolving the latest release.
+      kubelogin_version=v0.2.22
       max_retries=3
       retry_delay=30
       install_success=false
 
       for i in $(seq 1 $max_retries); do
-        if sudo az aks install-cli; then
+        if sudo az aks install-cli --kubelogin-version "$kubelogin_version"; then
           echo "Successfully installed via az aks install-cli"
           install_success=true
           break
@@ -37,15 +39,14 @@ steps:
       if [ "$install_success" = false ]; then
         echo "az aks install-cli failed after $max_retries attempts, falling back to GitHub download..."
 
-        VERSION=$(curl -sL https://api.github.com/repos/Azure/kubelogin/releases/latest | jq -r '.tag_name')
-        echo "Downloading kubelogin $VERSION from GitHub..."
+        echo "Downloading kubelogin $kubelogin_version from GitHub..."
 
-        curl -LO "https://github.com/Azure/kubelogin/releases/download/${VERSION}/kubelogin-linux-amd64.zip"
+        curl -fLO "https://github.com/Azure/kubelogin/releases/download/${kubelogin_version}/kubelogin-linux-amd64.zip"
         unzip -o kubelogin-linux-amd64.zip
         sudo mv bin/linux_amd64/kubelogin /usr/local/bin/
         rm -rf kubelogin-linux-amd64.zip bin/
 
-        echo "Successfully installed kubelogin $VERSION from GitHub"
+        echo "Successfully installed kubelogin $kubelogin_version from GitHub"
       fi
     fi
 
