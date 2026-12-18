@@ -28,7 +28,7 @@ The scheduled benchmark and the default manual run use this workload-node target
 ### Manual OpenTelemetry build
 
 In [new-pipeline-test.yml](../../../pipelines/system/new-pipeline-test.yml),
-select **Test 10,000 disks with controller OpenTelemetry logging** to replace
+select **Test 10,000 disks with OpenTelemetry disabled** to replace
 the managed driver on the disposable test cluster. The default and scheduled
 runs keep the AKS driver. The [manual profile](terraform-inputs/controller-oom.tfvars)
 starts both workload pools at zero and caps them at 157 D16ds_v5 and 156 D16_v5
@@ -46,14 +46,13 @@ for disk lifecycle and VMSS attachments. The service connection must be able
 to create the identity, federation and role assignment. Kubelet permissions
 are unchanged. Installation checks identity injection on each controller.
 
-The step checks both Linux driver rollouts and image references. Only the
-controller enables tracing, with the OTLP endpoint cleared for klog export.
-After the first pod is ready the runner allows 60 seconds to see a create or
-attach span with trace and span IDs before continuing the ramp.
+The step checks both Linux driver rollouts and image references. This baseline
+disables tracing on both controller and node. The monitor records
+`controller_otel_enabled: false` and skips span collection and the span check.
 
-From bootstrap through cleanup the runner polls controller status, logs and
+From bootstrap through cleanup the runner polls controller status and
 Metrics API usage approximately every 15 seconds. The published artifact
-includes `controller-otel-spans.log.gz`, `controller-events.jsonl` (UTC samples,
+includes `controller-events.jsonl` (UTC samples,
 requested pod count, metrics errors and OOM terminations), and terminated
 container logs when available. An observed controller or sidecar OOM fails
 the run. Polling may miss rapid restarts, deleted pods or rotated logs.

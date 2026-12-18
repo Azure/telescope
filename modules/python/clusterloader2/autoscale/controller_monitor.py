@@ -51,6 +51,8 @@ class ControllerMonitor:
     def require_span(self):
         for _ in range(12):
             self.check()
+            if self.report.get("controller_otel_enabled") is False:
+                return
             if self.span.wait(5):
                 self.report["controller_span_verified"] = True
                 return
@@ -82,8 +84,13 @@ class ControllerMonitor:
             name = pod.metadata.name
             driver = next(c for c in pod.spec.containers if c.name == "azuredisk")
             env = {entry.name: entry.value for entry in driver.env or []}
-            if ("--enable-otel-tracing=true" not in (driver.args or [])
-                    or env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+            tracing = "--enable-otel-tracing=true" in (driver.args or [])
+            if not tracing and "--enable-otel-tracing=false" not in (driver.args or []):
+                raise RuntimeError(f"{name}: missing controller tracing flag")
+            if self.report.setdefault("controller_otel_enabled", tracing) != tracing:
+                raise RuntimeError(f"{name}: inconsistent controller tracing flags")
+            if tracing and (
+                    env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
                     or env.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
                     or env.get("OTEL_TRACES_EXPORTER", "klog") != "klog"):
                 raise RuntimeError(f"{name}: expected controller klog-only tracing")
@@ -106,7 +113,8 @@ class ControllerMonitor:
                         path.write_text(logs, encoding="utf-8")
                     except ApiException as error:
                         logger.warning("Could not capture terminated container logs: %s", error)
-            self.capture_spans(name)
+            if tracing:
+                self.capture_spans(name)
         try:
             metrics = self.metrics.list_namespaced_custom_object(
                 "metrics.k8s.io", "v1beta1", "kube-system", "pods",

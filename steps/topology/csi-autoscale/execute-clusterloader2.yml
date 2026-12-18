@@ -46,8 +46,7 @@ steps:
         --set windows.enabled=false \
         --set serviceAccount.create=false \
         --set-string 'controller.podLabels.azure\.workload\.identity/use=true' \
-        --set controller.otelTracing.enabled=true \
-        --set-string controller.otelTracing.otelExporterEndpoint="" \
+        --set controller.otelTracing.enabled=false,node.otelTracing.enabled=false \
         --set-string image.azuredisk.repository="${DRIVER_IMAGE%:*}" \
         --set-string image.azuredisk.tag="${DRIVER_IMAGE##*:}"
       for resource in deployment/csi-azuredisk-controller daemonset/csi-azuredisk-node; do
@@ -66,6 +65,8 @@ steps:
           sys.exit("No Azure Disk controller pods")
       for pod in pods:
           driver = next(c for c in pod["spec"]["containers"] if c["name"] == "azuredisk")
+          if "--enable-otel-tracing=false" not in driver["args"]:
+              sys.exit("Expected controller tracing disabled: " + pod["metadata"]["name"])
           env = {e["name"]: e.get("value") for e in driver.get("env", [])}
           if env.get("AZURE_CLIENT_ID") != sys.argv[1] or not env.get("AZURE_FEDERATED_TOKEN_FILE"):
               sys.exit("Controller workload identity injection failed: " + pod["metadata"]["name"])

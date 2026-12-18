@@ -2,7 +2,7 @@ trigger: none
 
 parameters:
 - name: use_custom_disk_driver
-  displayName: Test 10,000 disks with controller OpenTelemetry logging
+  displayName: Test 10,000 disks with OpenTelemetry disabled
   type: boolean
   default: false
 

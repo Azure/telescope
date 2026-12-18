@@ -41,11 +41,12 @@ def test_missing_span_blocks_ramp(monitor, cleanup, tmp_path, ramp_clock):
     monitor.return_value.finish.assert_called_once()
 
 
-def test_controller_evidence(tmp_path):
+@pytest.mark.parametrize("tracing", [True, False])
+def test_controller_evidence(tmp_path, tracing):
     kube = cluster()
     report = {"stages": [{"replicas": 10000}]}
     monitor = disk.ControllerMonitor(kube, tmp_path, report)
-    driver = Obj(name="azuredisk", args=["--enable-otel-tracing=true"], env=[])
+    driver = Obj(name="azuredisk", args=[f"--enable-otel-tracing={str(tracing).lower()}"], env=[])
     status = Obj(container_statuses=[])
     controller = Obj(metadata=Obj(name="controller", uid="uid"),
                      spec=Obj(containers=[driver]), status=status)
@@ -59,7 +60,13 @@ def test_controller_evidence(tmp_path):
                 to_dict=lambda: {"reason": "OOMKilled", "finished_at": "2026-01-01T00:00:01Z"})
     with patch.object(monitor.metrics, "list_namespaced_custom_object", return_value={"items": []}):
         monitor.sample()
-        assert monitor.span.is_set()
+        assert monitor.span.is_set() == tracing
+        assert report["controller_otel_enabled"] == tracing
+        if not tracing:
+            kube.api.read_namespaced_pod_log.assert_not_called()
+            with patch.object(monitor, "check"), patch.object(monitor.span, "wait") as wait:
+                monitor.require_span()
+                wait.assert_not_called()
         status.container_statuses = [Obj(last_state=Obj(terminated=ended), state=None,
                                          restart_count=1, name="azuredisk")]
         monitor.start()
@@ -69,8 +76,12 @@ def test_controller_evidence(tmp_path):
     assert report["result"] == "failure"
     assert (tmp_path / "controller-azuredisk-1.log").read_text() == "prior logs"
     assert json.loads((tmp_path / "controller-events.jsonl").read_text())["requested_pods"] == 10000
-    with gzip.open(tmp_path / "controller-otel-spans.log.gz", "rt") as spans:
-        assert spans.read().splitlines() == ["controller " + line]
+    span_file = tmp_path / "controller-otel-spans.log.gz"
+    if tracing:
+        with gzip.open(span_file, "rt") as spans:
+            assert spans.read().splitlines() == ["controller " + line]
+    else:
+        assert not span_file.exists()
 
 
 @pytest.fixture(name="ramp_clock")
