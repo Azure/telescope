@@ -101,10 +101,7 @@ makeBenchmarkingJob = lambda size: str -> job.Job {
         steps = [
             common.SetRunId(),
             common.InstallPythonDependencies(),
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            },
+            common.InstallKubeLogin(),
             azure.Login(
                 SUBSCRIPTION_ID,
                 LOCATION

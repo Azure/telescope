@@ -1,6 +1,5 @@
 import azure_pipelines.ap
 import azure_pipelines.ap.jobs.job
-import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
 import lib.steps.common
@@ -72,10 +71,7 @@ az aks create \\
         steps = [
             common.SetRunId(),
             common.InstallPythonDependencies(),
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            },
+            common.InstallKubeLogin(),
             azure.Login(
                 SUBSCRIPTION_ID,
                 LOCATION

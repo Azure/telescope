@@ -98,10 +98,7 @@ output = ap.Pipeline {
             }
             steps = [
                 common.SetRunId(),
-                steps.Task {
-                    task = "KubeloginInstaller@0"
-                    displayName = "Install kubelogin"
-                },
+                common.InstallKubeLogin(),
                 azure.Login(
                     SUBSCRIPTION_ID,
                     LOCATION),

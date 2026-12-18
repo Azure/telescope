@@ -3,6 +3,7 @@ import azure_pipelines.ap.jobs.job
 import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
+import lib.steps.common
 import lib.steps.kperf
 import lib.util.asi_dashboard
 
@@ -61,10 +62,7 @@ makeIngestionJob = lambda jobName: str, displayName: str, dataType: str, namespa
             RESOURCE_GROUP = "$[ dependencies.setup.outputs['resolve.RESOURCE_GROUP'] ]"
         }
         steps = [
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            },
+            common.InstallKubeLogin(),
             azure.GetCredentials(
                 "$(CLUSTER)",
                 "$(RESOURCE_GROUP)",
