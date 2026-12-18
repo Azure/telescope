@@ -8,8 +8,7 @@ import lib.util.asi_dashboard
 
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 LOCATION = "westus2"
-# TODO: Merge custom branch to upstream and use official image
-RUNNER_IMAGE = "ghcr.io/liyu-ma/kperf:hyperscale-etcd"
+RUNNER_IMAGE = "ghcr.io/azure/kperf:0.3.7"
 
 # Condition: true when user provides a complete existing cluster reference (skip create/delete)
 USE_EXISTING_CLUSTER = "and(ne('\${{ parameters.existing_cluster_name }}', 'none'), ne('\${{ parameters.existing_cluster_resource_group }}', 'none'))"

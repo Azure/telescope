@@ -261,14 +261,14 @@ jobs:
       set -x
 
       temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
-      docker pull ghcr.io/liyu-ma/kperf:hyperscale-etcd
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
+      docker pull ghcr.io/azure/kperf:0.3.7
       docker run --rm -v $temp_dir:/install-dir \
-        ghcr.io/liyu-ma/kperf:hyperscale-etcd bash -c "set -x; install /kperf /runkperf /install-dir"
+        ghcr.io/azure/kperf:0.3.7 bash -c "set -x; install /kperf /runkperf /install-dir"
 
       sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
       rm -rf $temp_dir
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
     displayName: Install runkperf binary
   - task: AzureCLI@2
     inputs:
@@ -367,14 +367,14 @@ jobs:
       set -x
 
       temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
-      docker pull ghcr.io/liyu-ma/kperf:hyperscale-etcd
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
+      docker pull ghcr.io/azure/kperf:0.3.7
       docker run --rm -v $temp_dir:/install-dir \
-        ghcr.io/liyu-ma/kperf:hyperscale-etcd bash -c "set -x; install /kperf /runkperf /install-dir"
+        ghcr.io/azure/kperf:0.3.7 bash -c "set -x; install /kperf /runkperf /install-dir"
 
       sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
       rm -rf $temp_dir
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
     displayName: Install runkperf binary
   - task: AzureCLI@2
     inputs:
@@ -473,14 +473,14 @@ jobs:
       set -x
 
       temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
-      docker pull ghcr.io/liyu-ma/kperf:hyperscale-etcd
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
+      docker pull ghcr.io/azure/kperf:0.3.7
       docker run --rm -v $temp_dir:/install-dir \
-        ghcr.io/liyu-ma/kperf:hyperscale-etcd bash -c "set -x; install /kperf /runkperf /install-dir"
+        ghcr.io/azure/kperf:0.3.7 bash -c "set -x; install /kperf /runkperf /install-dir"
 
       sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
       rm -rf $temp_dir
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
     displayName: Install runkperf binary
   - task: AzureCLI@2
     inputs:
@@ -579,14 +579,14 @@ jobs:
       set -x
 
       temp_dir=$(mktemp -p /tmp -d kperfinstall.XXXX)
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
-      docker pull ghcr.io/liyu-ma/kperf:hyperscale-etcd
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
+      docker pull ghcr.io/azure/kperf:0.3.7
       docker run --rm -v $temp_dir:/install-dir \
-        ghcr.io/liyu-ma/kperf:hyperscale-etcd bash -c "set -x; install /kperf /runkperf /install-dir"
+        ghcr.io/azure/kperf:0.3.7 bash -c "set -x; install /kperf /runkperf /install-dir"
 
       sudo install $temp_dir/kperf $temp_dir/runkperf /usr/local/bin
       rm -rf $temp_dir
-      docker rmi ghcr.io/liyu-ma/kperf:hyperscale-etcd 2>/dev/null || true
+      docker rmi ghcr.io/azure/kperf:0.3.7 2>/dev/null || true
     displayName: Install runkperf binary
   - task: AzureCLI@2
     inputs:
