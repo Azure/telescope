@@ -1,0 +1,117 @@
+# The pipeline creates the clusterloader2 namespace and the cl2-config ConfigMap (a tarball of
+# ../cl2-config) before it applies this file. The config is a tarball because the CL2 test config
+# loads modules from subdirectories, and a ConfigMap volume can't hold a directory tree.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cl2
+  namespace: clusterloader2
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cl2
+# Same rules as the v1 in-cluster Job (modules/python/clusterloader2/in_cluster.py on main).
+rules:
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["*"]
+- nonResourceURLs: ["/metrics"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cl2
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cl2
+subjects:
+- kind: ServiceAccount
+  name: cl2
+  namespace: clusterloader2
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cl2
+  namespace: clusterloader2
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 0
+  template:
+    spec:
+      terminationGracePeriodSeconds: 60
+      initContainers:
+      - name: unpack-config
+        image: mcr.microsoft.com/azurelinux/busybox:1.36
+        command:
+        - /bin/sh
+        - -c
+        - tar -xzf /cl2-config-archive/cl2-config.tar.gz -C /cl2-config
+        volumeMounts:
+        - mountPath: /cl2-config-archive
+          name: cl2-config-archive
+        - mountPath: /cl2-config
+          name: cl2-config
+      # Native sidecar: Kubernetes stops it after the cl2 container exits. It then prints the
+      # report directory as a base64 tarball between two markers, so the pipeline can read the
+      # reports from the pod logs after the pod has finished.
+      - name: cl2-results
+        image: mcr.microsoft.com/azurelinux/busybox:1.36
+        restartPolicy: Always
+        command:
+        - /bin/sh
+        - -c
+        - |
+          print_results() {
+            echo "CL2_REPORTS_BEGIN"
+            tar -czf - -C /cl2-results . | base64
+            echo "CL2_REPORTS_END"
+          }
+          trap 'print_results; exit 0' TERM INT
+          while true; do sleep 5; done
+        volumeMounts:
+        - mountPath: /cl2-results
+          name: cl2-results
+      containers:
+      - name: cl2
+        # Same image as the v1 pipeline, so results stay comparable.
+        image: ghcr.io/azure/clusterloader2:v20250513
+        args:
+        - '--provider=aks'
+        - '--run-from-cluster=true'
+        - '--v=2'
+        - '--enable-exec-service=false'
+        - '--enable-prometheus-server=true'
+        - '--prometheus-scrape-kubelets=true'
+        - '--prometheus-scrape-kube-state-metrics=true'
+        - '--prometheus-scrape-metrics-server=true'
+        - '--tear-down-prometheus-server=true'
+        - '--testconfig=/cl2-config/config.yaml'
+        - '--testoverrides=/cl2-config/overrides.yaml'
+        - '--report-dir=/cl2-results'
+        resources:
+          requests:
+            cpu: '1'
+            memory: '2Gi'
+        volumeMounts:
+        - mountPath: /cl2-config
+          name: cl2-config
+        - mountPath: /cl2-results
+          name: cl2-results
+      # The system pool. The fortio pods run on the traffic pool and Prometheus on prompool.
+      nodeSelector:
+        kubernetes.azure.com/agentpool: default
+      restartPolicy: Never
+      serviceAccountName: cl2
+      volumes:
+      - configMap:
+          name: cl2-config
+        name: cl2-config-archive
+      - emptyDir: {}
+        name: cl2-config
+      - emptyDir: {}
+        name: cl2-results
