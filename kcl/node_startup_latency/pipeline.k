@@ -50,16 +50,9 @@ schema CniAgent:
     label: str
     blockingTaint: str
 
-CILIUM_AGENT = CniAgent {
-    daemonset = "cilium"
-    label = "k8s-app=cilium"
-    blockingTaint = "node.cilium.io/agent-not-ready"
-}
-
 # One scenario with the same cluster shape and measurement, scaled by Cluster Autoscaler.
 # networkArgs are the "az aks create" network profile arguments that define the scenario.
 # Without a cniAgent, the health check uses azure-cns, Azure CNI's IP management DaemonSet.
-# cniInstall installs the CNI on clusters created without one (--network-plugin none).
 clusterAutoscalerStage = lambda {
     name: str,
     displayName: str,
@@ -67,7 +60,6 @@ clusterAutoscalerStage = lambda {
     cluster: str,
     networkArgs: [str],
     cniAgent: CniAgent = None,
-    cniInstall: steps.Step = None,
 } -> ap.Stage {
     networkArgLines = "".join(["  ${arg} \\\n" for arg in networkArgs])
     cniAgentArgLines = "  --cni-daemonset-label ${cniAgent.label} \\\n  --cni-blocking-taint ${cniAgent.blockingTaint} \\\n" if cniAgent else ""
@@ -139,7 +131,6 @@ ${networkArgLines}  --service-cidr 192.168.0.0/16 \\
                 azure.AzCli(
                     "Convert kubeconfig to Entra ID login",
                     "kubelogin convert-kubeconfig -l azurecli"),
-                if cniInstall: cniInstall,
                 health.ValidateWorkloadHealth(
                     "daemonset",
                     cniAgent.daemonset if cniAgent else "azure-cns",
@@ -304,7 +295,11 @@ output = ap.Pipeline {
                 "--network-plugin-mode overlay",
                 "--network-dataplane cilium",
             ],
-            cniAgent = CILIUM_AGENT),
+            cniAgent = CniAgent {
+                daemonset = "cilium"
+                label = "k8s-app=cilium"
+                blockingTaint = "node.cilium.io/agent-not-ready"
+            }),
         clusterAutoscalerStage(
             name = "azure_cni",
             displayName = "Azure CNI Overlay",
@@ -314,22 +309,5 @@ output = ap.Pipeline {
                 "--network-plugin azure",
                 "--network-plugin-mode overlay",
             ]),
-        clusterAutoscalerStage(
-            name = "cilium_byocni",
-            displayName = "BYOCNI with Cilium",
-            scenario = "cilium-byocni",
-            cluster = "nsl-cilium-byocni",
-            networkArgs = ["--network-plugin none"],
-            cniAgent = CILIUM_AGENT,
-            # Pinned to the ACN release with the v1.19 manifests and the Cilium image that
-            # managed Cilium ran, so the two Cilium stages are comparable.
-            cniInstall = azure.AzCli(
-                "Install Cilium",
-                """
-bash "$(Build.SourcesDirectory)/kcl/node_startup_latency/install-cilium-byocni.sh" \\
-  v1.9.2 \\
-  v1.19.10-261107 \\
-  "${const.BUSYBOX_IMAGE}"
-""")),
     ]
 }
