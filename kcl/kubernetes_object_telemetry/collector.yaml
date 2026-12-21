@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: otel-object-telemetry
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+  namespace: otel-object-telemetry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: otel-collector
+  namespace: otel-object-telemetry
+rules:
+  - apiGroups: [""]
+    resources: [pods, events]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: otel-collector
+  namespace: otel-object-telemetry
+subjects:
+  - kind: ServiceAccount
+    name: otel-collector
+    namespace: otel-object-telemetry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: otel-collector
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+  namespace: otel-object-telemetry
+data:
+  collector.yaml: |
+    receivers:
+      k8sobjects:
+        auth_type: serviceAccount
+        include_initial_state: true
+        objects:
+          - name: pods
+            mode: watch
+            namespaces: [otel-object-telemetry]
+            label_selector: app=otel-object-probe
+          - name: events
+            group: ""
+            mode: watch
+            namespaces: [otel-object-telemetry]
+            # Events reference Pods by name, not by the Pods' labels.
+            field_selector: involvedObject.kind=Pod,involvedObject.name=otel-object-probe
+    exporters:
+      debug:
+        verbosity: detailed
+        use_internal_logger: false
+    service:
+      pipelines:
+        logs:
+          receivers: [k8sobjects]
+          exporters: [debug]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: otel-object-telemetry
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      serviceAccountName: otel-collector
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b
+          args: [--config=/etc/otel/collector.yaml]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector
