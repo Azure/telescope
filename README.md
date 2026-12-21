@@ -85,7 +85,7 @@ The `lib/` directory provides reusable steps you can compose into your pipeline:
 |----------|----------|-------------|
 | **Common** | `common.SetRunId()` | Generate a unique run ID for the pipeline |
 | | `common.InstallPythonDependencies()` | Install Python deps from `modules/python/requirements.txt` |
-| | `common.InstallKubeLogin()` | Install checksum-verified kubelogin for subsequent steps on Linux AMD64 agents with Bash, curl, coreutils and Python 3 |
+| | `common.InstallKubeLogin()` | Install the latest kubelogin using the `telescope (1)` GitHub service connection for release lookups. Other projects can pass `gitHubConnection="my-connection"`. Authorize the pipeline to use that connection. |
 | | `common.InstallKcl()` | Install the KCL CLI |
 | | `common.UploadResult(...)` | Upload result JSON to Azure Blob Storage |
 | **Azure** | `azure.Login(...)` | Authenticate and set subscription/region |
