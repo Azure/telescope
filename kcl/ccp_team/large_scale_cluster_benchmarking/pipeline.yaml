@@ -215,6 +215,23 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
+
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
             --name "large-scale-firewall" \
@@ -1947,6 +1964,23 @@ stages:
             --public-ip-address "large-scale-firewall-pip" \
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
 
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
@@ -3787,6 +3821,23 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
+
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
             --name "large-scale-firewall" \
@@ -5557,6 +5608,23 @@ stages:
             --public-ip-address "large-scale-firewall-pip" \
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
 
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
@@ -7398,6 +7466,23 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
+
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
             --name "large-scale-firewall" \
@@ -9168,6 +9253,23 @@ stages:
             --public-ip-address "large-scale-firewall-pip" \
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
 
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
@@ -11009,6 +11111,23 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
+
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \
             --name "large-scale-firewall" \
@@ -12780,6 +12899,23 @@ stages:
             --public-ip-address "large-scale-firewall-pip" \
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+          # Keep the first IP configuration and its subnet association unchanged.
+          for ((index = 2; index <= 10; index++)); do
+            az network public-ip create \
+              --resource-group "$(RUN_ID)" \
+              --name "large-scale-firewall-pip-$index" \
+              --sku Standard \
+              --location "canadacentral" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+
+            az network firewall ip-config create \
+              --resource-group "$(RUN_ID)" \
+              --firewall-name "large-scale-firewall" \
+              --name "large-scale-firewall-ipconfig-$index" \
+              --public-ip-address "large-scale-firewall-pip-$index" \
+              --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
+          done
 
           FIREWALL_PRIVATE_IP=$(az network firewall show \
             --resource-group "$(RUN_ID)" \

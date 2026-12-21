@@ -159,6 +159,7 @@ makeJob = lambda features: Features -> job.Job {
                 "$(Pipeline.Workspace)/s/kcl/ccp_team/large_scale_cluster_benchmarking/manifests/firewall-policy.json",
                 minCapacity="45",
                 maxCapacity="45",
+                publicIpCount = 10,
                 serviceConnection = SERVICE_CONNECTION
             ),
             azure.CreateJumpbox(

@@ -1,6 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
+# publicIpCount is the total number of public IPs, including the first subnet-associated configuration.
 SetupFirewallForSubnet = lambda \
     subscription: str, \
     resourceGroup: str, \
@@ -11,8 +12,10 @@ SetupFirewallForSubnet = lambda \
     policyPath: str = "", \
     minCapacity: str = "", \
     maxCapacity: str = "", \
+    publicIpCount: int = 1, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
+    assert 1 <= publicIpCount <= 250, "publicIpCount must be between 1 and 250"
     minCapacityArg = "  --min-capacity ${minCapacity} \\\n" if minCapacity else ""
     maxCapacityArg = "  --max-capacity ${maxCapacity} \\\n" if maxCapacity else ""
     script = """
@@ -39,6 +42,23 @@ az network firewall ip-config create \\
   --public-ip-address "${name}-pip" \\
   --vnet-name "${vnetName}" \\
   --subscription "${subscription}"
+
+# Keep the first IP configuration and its subnet association unchanged.
+for ((index = 2; index <= ${publicIpCount}; index++)); do
+  az network public-ip create \\
+    --resource-group "${resourceGroup}" \\
+    --name "${name}-pip-$index" \\
+    --sku Standard \\
+    --location "${location}" \\
+    --subscription "${subscription}"
+
+  az network firewall ip-config create \\
+    --resource-group "${resourceGroup}" \\
+    --firewall-name "${name}" \\
+    --name "${name}-ipconfig-$index" \\
+    --public-ip-address "${name}-pip-$index" \\
+    --subscription "${subscription}"
+done
 
 FIREWALL_PRIVATE_IP=$(az network firewall show \\
   --resource-group "${resourceGroup}" \\
