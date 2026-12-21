@@ -393,8 +393,9 @@ non-obvious algorithms, and implicit contracts. *(PR [#1183](https://github.com/
 
 ## Comment every non-obvious number and design choice
 
-Magic values — replica counts, QPS, completions, sizing — need their reasoning in the file
-the reader will actually be looking at, with a pointer to the source they were derived from.
+For magic values — replica counts, QPS, completions, sizing — add a comment directly above each
+value explaining what it is for and how it was derived. Do not leave that explanation only
+in the PR description; it is harder to find there than in the code itself.
 Inconsistent values across sibling configs need explicit justification.
 *(PR [#1326](https://github.com/Azure/telescope/pull/1326), [#1131](https://github.com/Azure/telescope/pull/1131), [#1127](https://github.com/Azure/telescope/pull/1127))*
 
