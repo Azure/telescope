@@ -1,0 +1,179 @@
+name: Kubernetes object telemetry
+pool: AKS-Telescope-Airlock
+trigger: none
+pr: none
+jobs:
+- job: kubernetes_object_telemetry
+  displayName: Collect Kubernetes objects as logs
+  timeoutInMinutes: 90
+  cancelTimeoutInMinutes: 15
+  steps:
+  - bash: |
+      set -eo pipefail
+
+      job_id="$(System.JobId)"
+      RUN_ID=$(Build.BuildId)-${job_id:0:8}
+      echo "Run ID: $RUN_ID"
+
+      echo "##vso[task.setvariable variable=RUN_ID]$RUN_ID"
+    displayName: Set Run ID
+  - task: KubeloginInstaller@0
+    inputs:
+      kubeloginVersion: latest
+    displayName: Install kubelogin
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        az account set --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
+        az config set defaults.location="australiaeast"
+        az account show
+    displayName: Login to Azure
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |+
+        set -exo pipefail
+        az group create \
+          --name "$(RUN_ID)" \
+          --location "australiaeast" \
+          --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+
+    displayName: Create resource group in australiaeast (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        az aks create \
+          --name "kubernetes-object-telemetry" \
+          --resource-group "$(RUN_ID)" \
+          --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+          --location "australiaeast" \
+          --dns-name-prefix "$(RUN_ID)" \
+          --node-count 1 \
+          --node-vm-size Standard_D4ds_v5 \
+          --network-plugin azure \
+          --network-plugin-mode overlay \
+          --enable-managed-identity \
+          --enable-aad \
+          --enable-azure-rbac \
+          --disable-local-accounts \
+          --generate-ssh-keys \
+          --yes
+    displayName: Create AKS cluster
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        az aks get-credentials \
+          --name "kubernetes-object-telemetry" \
+          --resource-group "$(RUN_ID)" \
+          --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+          --overwrite-existing
+    displayName: Get credentials for kubernetes-object-telemetry
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |-
+        set -exo pipefail
+        kubelogin convert-kubeconfig -l azurecli
+    displayName: Convert kubeconfig to Entra ID login
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        kubectl apply -f "$(Build.SourcesDirectory)/kcl/kubernetes_object_telemetry/collector.yaml"
+        if ! kubectl --namespace "otel-object-telemetry" rollout status deployment/otel-collector --timeout=180s; then
+          kubectl --namespace "otel-object-telemetry" describe pods -l app=otel-collector
+          kubectl --namespace "otel-object-telemetry" logs deployment/otel-collector
+          exit 1
+        fi
+
+        # Give the receiver time to establish its watches after the container starts.
+        sleep 30
+    displayName: Deploy Collector
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        kubectl run otel-object-probe \
+          --namespace "otel-object-telemetry" \
+          --labels app=otel-object-probe \
+          --image "mcr.microsoft.com/azurelinux/busybox:1.36" \
+          --restart Never \
+          --command -- sleep 600
+    displayName: Deploy labeled probe Pod
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        set +x
+        deadline=$((SECONDS + 120))
+        while :; do
+          logs=$(kubectl --namespace "otel-object-telemetry" logs deployment/otel-collector --request-timeout=15s)
+          if grep -Fq 'k8s.resource.name: Str(pods)' <<< "$logs" &&
+             grep -Fq 'k8s.resource.name: Str(events)' <<< "$logs"; then
+            printf '%s\n' "$logs"
+            break
+          fi
+          if (( SECONDS >= deadline )); then
+            printf '%s\n' "$logs"
+            echo "FAILED COLLECTOR CHECK: expected both Pod and Event records" >&2
+            exit 1
+          fi
+          sleep 5
+        done
+    displayName: Print Collector pod and event records
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -exo pipefail
+        for NODE_RG in $(az aks list \
+          --resource-group "$(RUN_ID)" \
+          --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+          --query "[].nodeResourceGroup" \
+          --output tsv); do
+          echo "Checking VMSS rolling upgrades in node resource group: $NODE_RG"
+          for VMSS in $(az vmss list \
+            --resource-group "$NODE_RG" \
+            --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+            --query "[].name" \
+            --output tsv); do
+            echo "Attempting to cancel rolling upgrade for VMSS: $VMSS"
+            az vmss rolling-upgrade cancel \
+              --resource-group "$NODE_RG" \
+              --name "$VMSS" \
+              --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
+              && echo "Cancelled rolling upgrade for $VMSS." \
+              || echo "No active rolling upgrade to cancel for $VMSS (or cancel not applicable)."
+          done
+        done
+
+        az group delete --name "$(RUN_ID)" --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" --yes
+    condition: always()
+    displayName: Delete resource group (b8ceb4e5-f05b-4562-a9f5-14acb1f24219)
