@@ -951,7 +951,7 @@ stages:
             --resource-group "$(RUN_ID)" \
             --subscription "b8ceb4e5-f05b-4562-a9f5-14acb1f24219" \
             --name "kwokpool" \
-            --node-count 74 \
+            --node-count 73 \
             --node-vm-size "Standard_D4_v3" \
             --mode User \
             --node-taints kwok=true:NoSchedule \
@@ -966,7 +966,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action create   --node-count 7400   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action create   --node-count 7300   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Create KWOK Nodes
     - task: AzureCLI@2
       inputs:
@@ -977,7 +977,7 @@ stages:
           set -exo pipefail
           cd modules/python
           export PYTHONPATH=$PYTHONPATH:$(pwd)
-          python3 kwok/kwok.py   --action validate   --node-count 7400   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
+          python3 kwok/kwok.py   --action validate   --node-count 7300   --kwok-release v0.8.0 --node-manifest-path $(Pipeline.Workspace)/s/kcl/ccp_team/hyperscale_pod_scheduling/kwok-node.yaml --nodes-per-controller 100 --node-selector kwok=true --node-lease-duration-seconds 100 --pod-play-stage-parallelism 500 --node-pods 250 --node-create-workers 8
       displayName: Validate KWOK Nodes
     - task: AzureCLI@2
       inputs:
