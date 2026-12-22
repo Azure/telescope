@@ -15,7 +15,11 @@ jobs:
   gate:
     if: |
       github.event.issue.pull_request != null &&
-      github.event.comment.body == '/run-tf-integration'
+      startsWith(github.event.comment.body, '/run-tf-integration ')
+    permissions:
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
     runs-on: ubuntu-latest
     steps:
       - name: Check sender is authorized
@@ -35,6 +39,26 @@ jobs:
             exit 1
           fi
 
+      - name: Verify reviewed commit matches the current PR head
+        id: validate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.issue.number }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          set -eu
+          if [[ ! "$COMMENT" =~ ^/run-tf-integration\ ([0-9a-fA-F]{40})$ ]]; then
+            echo "::error::Expected /run-tf-integration followed by the full 40-character commit SHA."
+            exit 1
+          fi
+          sha="${BASH_REMATCH[1]}"
+          head=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.sha')
+          if [[ "$sha" != "$head" ]]; then
+            echo "::error::The approved SHA does not match the current PR head. Review the latest commit before retrying."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   terraform-test:
     needs: gate
     permissions:
@@ -42,10 +66,10 @@ jobs:
       id-token: write
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout PR head
+      - name: Checkout reviewed commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
       - name: Setup Terraform
@@ -79,10 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     name: Setup terraform plan matrix for test scenarios
     steps:
-      - name: Checkout PR head
+      - name: Checkout reviewed commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
+          ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -140,7 +164,7 @@ jobs:
       matrix-combinations: ${{ steps.setup-matrix-scenarios.outputs.matrix_combinations }}
 
   terraform-plan:
-    needs: setup-matrix
+    needs: [gate, setup-matrix]
     permissions:
       id-token: write
       contents: read
@@ -152,10 +176,10 @@ jobs:
     name: ${{ matrix.cloud }}-${{ matrix.scenario_type }}-${{ matrix.scenario_name }} ${{ matrix.region }}
 
     steps:
-      - name: Checkout PR head
+      - name: Checkout reviewed commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
       - name: Setup Terraform
@@ -201,19 +225,17 @@ jobs:
     name: Terraform Integration Result
     permissions:
       statuses: write
-      pull-requests: read
     steps:
-      - name: Post status back to PR head sha
+      - name: Post status to reviewed commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.issue.number }}
+          SHA: ${{ needs.gate.outputs.sha }}
           TEST_RESULT: ${{ needs.terraform-test.result }}
           SETUP_RESULT: ${{ needs.setup-matrix.result }}
           PLAN_RESULT: ${{ needs.terraform-plan.result }}
         run: |
           set -eu
-          SHA=$(gh api "/repos/${{ github.repository }}/pulls/$PR" --jq '.head.sha')
-          echo "PR #$PR head sha: $SHA"
+          echo "Reviewed commit: $SHA"
           echo "terraform-test: $TEST_RESULT"
           echo "setup-matrix : $SETUP_RESULT"
           echo "terraform-plan: $PLAN_RESULT"
