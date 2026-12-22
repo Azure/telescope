@@ -61,7 +61,7 @@ az aks create \\
   --nat-gateway-managed-outbound-ip-count 10 \\
   --tags SkipAKSCluster=true SkipASMAzSecPackAutoConfig=true SkipLinuxAzSecPack=true \\
   --control-plane-scaling-size ${scalingSize} \\
-  --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-239" \\
+  --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-171" \\
   --yes
 """
     job.Job {

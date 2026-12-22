@@ -95,7 +95,7 @@ stages:
             --nat-gateway-managed-outbound-ip-count 10 \
             --tags SkipAKSCluster=true SkipASMAzSecPackAutoConfig=true SkipLinuxAzSecPack=true \
             --control-plane-scaling-size H2 \
-            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-239" \
+            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-171" \
             --yes
       displayName: Create cluster
     - task: AzureCLI@2
@@ -453,7 +453,7 @@ stages:
             --nat-gateway-managed-outbound-ip-count 10 \
             --tags SkipAKSCluster=true SkipASMAzSecPackAutoConfig=true SkipLinuxAzSecPack=true \
             --control-plane-scaling-size H4 \
-            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-239" \
+            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-171" \
             --yes
       displayName: Create cluster
     - task: AzureCLI@2
@@ -811,7 +811,7 @@ stages:
             --nat-gateway-managed-outbound-ip-count 10 \
             --tags SkipAKSCluster=true SkipASMAzSecPackAutoConfig=true SkipLinuxAzSecPack=true \
             --control-plane-scaling-size H8 \
-            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-239" \
+            --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-171" \
             --yes
       displayName: Create cluster
     - task: AzureCLI@2
