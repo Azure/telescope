@@ -8,7 +8,7 @@ import lib.steps.k8s
 SUBSCRIPTION_ID = "b8ceb4e5-f05b-4562-a9f5-14acb1f24219"
 RESOURCE_GROUP = "$(RUN_ID)"
 LOCATION = "southeastasia"
-NODE_COUNTS = {"H2": 4000, "H4": 6400, "H8": 7300}
+NODE_COUNTS = {"H2": 4000, "H4": 6400, "H8": 7600}
 KWOK_NODES_PER_CONTROLLER = 100
 makeKwokPool = lambda nodeCount: int -> azure.NodePool {
     azure.NodePool {
@@ -61,7 +61,7 @@ az aks create \\
   --nat-gateway-managed-outbound-ip-count 10 \\
   --tags SkipAKSCluster=true SkipASMAzSecPackAutoConfig=true SkipLinuxAzSecPack=true \\
   --control-plane-scaling-size ${scalingSize} \\
-  --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-263" \\
+  --aks-custom-headers "ControlPlaneUnderlay=hcp-underlay-southeastasia-cx-239" \\
   --yes
 """
     job.Job {
