@@ -18,7 +18,9 @@ NOT_READY_TAINT = ("node.kubernetes.io/not-ready", "NoSchedule")
 NETWORK_UNAVAILABLE_TAINT = ("node.kubernetes.io/network-unavailable", "NoSchedule")
 # Substrings kubelet puts in the Ready condition message until a CNI conflist exists.
 CNI_NOT_READY_MESSAGES = ("networkpluginnotready", "cni config uninitialized", "network plugin is not ready")
-CSINODE_NOT_READY_MESSAGE = "csinode is not yet initialized"
+# Kubelet reports "failed to initialize CSINode: ..." instead when its first CSINode update
+# fails, e.g. because the Node object didn't exist yet.
+CSINODE_NOT_READY_MESSAGES = ("csinode is not yet initialized", "failed to initialize csinode")
 
 OBSERVED_KEYS = [
     "node_registered_at",
@@ -132,7 +134,8 @@ class NodeTransitionRecorder:
         if (self.transitions["cni_conflist_placed_at"] is None
                 and not any(text in message for text in CNI_NOT_READY_MESSAGES)):
             self.record("cni_conflist_placed_at", "cni_conflist_placed", now)
-        if self.transitions["csinode_ready_at"] is None and CSINODE_NOT_READY_MESSAGE not in message:
+        if (self.transitions["csinode_ready_at"] is None
+                and not any(text in message for text in CSINODE_NOT_READY_MESSAGES)):
             self.record("csinode_ready_at", "csinode_ready", now)
 
 
