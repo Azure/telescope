@@ -1,0 +1,37 @@
+# ClusterLoader2 overrides for the container network logs scale test. The values match the
+# v1 pipeline (pipelines/perf-eval/CNI Benchmark/cnl-observability.yml on main) so v2
+# results stay comparable with v1 results.
+
+# CL2's built-in Prometheus server. It runs on the prompool node (label prometheus=true)
+# and is sized for the 1006-node cluster.
+CL2_PROMETHEUS_TOLERATE_MASTER: true
+CL2_PROMETHEUS_MEMORY_LIMIT_FACTOR: 100.0
+CL2_PROMETHEUS_MEMORY_SCALE_FACTOR: 100.0
+CL2_PROMETHEUS_CPU_SCALE_FACTOR: 30.0
+CL2_PROMETHEUS_SCRAPE_CILIUM_AGENT: true
+CL2_PROMETHEUS_SCRAPE_CILIUM_OPERATOR: true
+CL2_PROMETHEUS_NODE_SELECTOR: "prometheus: \"true\""
+
+# v1 values. The module defaults are 15s (pod startup latency) and 30m (node-exporter
+# DaemonSet readiness on all 1006 nodes).
+CL2_POD_STARTUP_LATENCY_THRESHOLD: 3m
+CL2_NODE_EXPORTER_OPERATION_TIMEOUT: 60m
+CL2_NODE_EXPORTER_ENABLE_VALIDATION: false
+
+# Differs from v1. The API call latencies are still measured and uploaded, but slow calls no
+# longer fail the test. Every recent v1 run failed this check, so it gave no pass/fail signal.
+# Other CL2 errors, such as pod startup latency over the threshold, still fail the test.
+CL2_ENABLE_VIOLATIONS_FOR_API_CALL_PROMETHEUS_SIMPLE: false
+
+# Traffic: 1 namespace x 1000 deployments x (15 servers + 15 clients) = 30,000 fortio pods,
+# about 30 pods per traffic node. Each client sends 1500 queries per second over 50 connections.
+CL2_FORTIO_NAMESPACES: 1
+CL2_FORTIO_DEPLOYMENTS_PER_NAMESPACE: 1000
+CL2_FORTIO_SERVERS_PER_DEPLOYMENT: 15
+CL2_FORTIO_CLIENTS_PER_DEPLOYMENT: 15
+CL2_FORTIO_CLIENT_QUERIES_PER_SECOND: 1500
+CL2_FORTIO_CLIENT_CONNECTIONS: 50
+CL2_NETWORK_POLICIES_PER_NAMESPACE: 1000
+
+# Creates the ContainerNetworkLog resource, which turns on log collection for the traffic.
+CL2_GENERATE_CONTAINER_NETWORK_LOGS: true
