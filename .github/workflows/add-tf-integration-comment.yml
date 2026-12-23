@@ -32,7 +32,8 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           body=$(cat <<EOF
           $marker
-          Reviewers: after reviewing this commit, post the following comment to run Terraform integration:
+          Reviewers: after reviewing this commit, post the command below to run Terraform integration.
+          The full 40-character commit SHA is required.
 
           \`/run-tf-integration $sha\`
           EOF
