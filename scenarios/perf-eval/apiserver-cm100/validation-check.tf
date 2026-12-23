@@ -1,1 +1,1 @@
-# Temporary integration status check: revision A.
+# Temporary integration status check: revision B.
