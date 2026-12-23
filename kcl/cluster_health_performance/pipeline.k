@@ -1,6 +1,5 @@
 import azure_pipelines.ap
 import azure_pipelines.ap.jobs.job
-import azure_pipelines.ap.steps
 import lib.const as const
 import lib.steps.azure as azure
 import lib.steps.common as common
@@ -94,10 +93,7 @@ buildJob = lambda config: ClusterConfig -> job.Job {
         timeoutInMinutes = 600
         steps = [
             common.SetRunId()
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            }
+            common.InstallKubeLogin()
             azure.Login(
                 SUBSCRIPTION_ID,
                 config.region)

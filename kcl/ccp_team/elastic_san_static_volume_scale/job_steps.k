@@ -1,6 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
+import lib.steps.common
 
 # Sets CLUSTER_ID, CLUSTER_SUBSCRIPTION, CLUSTER_RESOURCE_GROUP and
 # CLUSTER_NAME. The create_cluster job starts with it too: the cluster it
@@ -33,10 +34,7 @@ echo "##vso[task.setvariable variable=CLUSTER_NAME]$cluster_name"
 
 prepareCluster = [
     resolveCluster
-    steps.Task {
-        task = "KubeloginInstaller@0"
-        displayName = "Install kubelogin"
-    }
+    common.InstallKubeLogin()
     azure.GetCredentials(
         "$(CLUSTER_NAME)",
         "$(CLUSTER_RESOURCE_GROUP)",

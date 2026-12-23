@@ -1,8 +1,8 @@
 import azure_pipelines.ap
 import azure_pipelines.ap.jobs.job
-import azure_pipelines.ap.steps
 import lib.const
 import lib.steps.azure
+import lib.steps.common
 
 NODE_SKU = "Standard_D2s_v3"
 NODES_PER_POOL = 1000
@@ -23,10 +23,7 @@ benchmarkJob = lambda region: str -> job.Job {
         timeoutInMinutes = 240
         cancelTimeoutInMinutes = 60
         steps = [
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            }
+            common.InstallKubeLogin()
             azure.Login(
                 const.DEFAULT_SUBSCRIPTION_ID
                 region

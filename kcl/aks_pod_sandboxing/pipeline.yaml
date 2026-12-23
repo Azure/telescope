@@ -19,8 +19,10 @@ stages:
       displayName: Set Run ID
     - task: KubeloginInstaller@0
       inputs:
-        kubeloginVersion: latest
+        gitHubConnection: telescope (1)
       displayName: Install kubelogin
+      env:
+        USE_AUTHORIZATION_FOR_API_CALL: 'true'
     - task: AzureCLI@2
       inputs:
         azureSubscription: Azure-for-Telescope-internal

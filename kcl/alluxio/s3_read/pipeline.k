@@ -80,10 +80,7 @@ output = ap.Pipeline {
         steps = [
             common.SetRunId()
             k8s.InstallHelm()
-            steps.Task {
-                task = "KubeloginInstaller@0"
-                displayName = "Install kubelogin"
-            }
+            common.InstallKubeLogin()
             alluxio.RecordRunConfiguration(
                 ACR_NAME
                 ACR_SUBSCRIPTION_ID
