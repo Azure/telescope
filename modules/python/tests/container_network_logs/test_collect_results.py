@@ -52,6 +52,10 @@ class MeasurementAndGroupTest(unittest.TestCase):
         cases = {
             "PodStartupLatency_PodStartupLatency_scale-test_2026-12-01T04:00:00Z.json":
                 ("PodStartupLatency_PodStartupLatency", "scale-test"),
+            "StatefulPodStartupLatency_PodStartupLatency_scale-test_2026-12-01T04:00:00Z.json":
+                ("StatefulPodStartupLatency_PodStartupLatency", "scale-test"),
+            "StatelessPodStartupLatency_PodStartupLatency_scale-test_2026-12-01T04:00:00Z.json":
+                ("StatelessPodStartupLatency_PodStartupLatency", "scale-test"),
             "APIResponsivenessPrometheus_scale-test_2026-12-01T04:00:00Z.json":
                 ("APIResponsivenessPrometheus", "scale-test"),
             "GenericPrometheusQuery Cilium Average CPU Usage _scale-test_2026-12-01T04:00:00Z.json":
@@ -116,6 +120,9 @@ class CollectResultsTest(unittest.TestCase):
         self.write_report(
             "GenericPrometheusQuery Hubble Dropped Flows _scale-test_2026-12-01T04:00:00Z.json",
             {"version": "v1", "dataItems": []})
+        self.write_report(
+            "GenericPrometheusQuery Retina Max CPU Usage_scale-test_2026-12-01T04:00:00Z.json",
+            {"version": "v1", "dataItems": None})
         self.write_report("ResourceUsageSummary_scale-test_2026-12-01T04:00:00Z.json", {"version": "v1"})
 
         records = self.run_main()
@@ -186,6 +193,32 @@ class CollectResultsTest(unittest.TestCase):
         self.assertEqual(records[0]["status"], "failure")
         self.assertEqual(records[0]["test_details"]["details"], "pod startup latency too high")
         self.assertEqual(records[0]["measurement"], "APIResponsivenessPrometheus")
+
+    def test_early_failure_without_junit_writes_run_failure_record(self):
+        # CL2 was OOM-killed before it wrote junit.xml or any report.
+        overrides_file, cluster_file = self.write_inputs()
+        records_file = os.path.join(self.directory.name, "records.jsonl")
+        reason = "Job conditions: Failed (BackoffLimitExceeded). cl2 container: terminated OOMKilled, exit code 137."
+
+        collect_results.main([
+            "--report-dir", self.report_dir,
+            "--overrides-file", overrides_file,
+            "--cluster-info-file", cluster_file,
+            "--start-timestamp", "2026-12-01T03:00:00Z",
+            "--observability-tool", "acns",
+            "--trigger-reason", "Schedule",
+            "--records-file", records_file,
+            "--failure-reason", reason,
+        ])
+
+        with open(records_file, encoding="utf-8") as file:
+            records = [json.loads(line) for line in file]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["status"], "failure")
+        self.assertEqual(records[0]["measurement"], "ClusterLoader2Run")
+        self.assertEqual(records[0]["group"], "scale-test")
+        self.assertIsNone(records[0]["result"])
+        self.assertEqual(records[0]["test_details"]["details"], f"junit.xml not found. {reason}")
 
     def test_fails_when_no_measurement_has_data(self):
         self.write_report("junit.xml", PASSING_JUNIT)

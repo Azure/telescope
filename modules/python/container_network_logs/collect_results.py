@@ -16,28 +16,33 @@ from utils.logger_config import get_logger, setup_logging
 
 logger = get_logger(__name__)
 
-POD_STARTUP_LATENCY_PREFIX = "PodStartupLatency_PodStartupLatency_"
-API_RESPONSIVENESS_PREFIX = "APIResponsivenessPrometheus"
-PROMETHEUS_QUERY_PREFIX = "GenericPrometheusQuery"
+# v1 accepts both separators after "GenericPrometheusQuery" (modules/python/clusterloader2/utils.py on main).
+PROMETHEUS_QUERY_PREFIXES = ("GenericPrometheusQuery ", "GenericPrometheusQuery_")
+# Report types the config produces. Other files in the report directory are skipped.
+REPORT_PREFIXES = (
+    "PodStartupLatency_",
+    "StatefulPodStartupLatency_",
+    "StatelessPodStartupLatency_",
+    "APIResponsivenessPrometheus_",
+    *PROMETHEUS_QUERY_PREFIXES,
+)
+# Measurement name of the run-level record written when CL2 stops before it writes junit.xml.
+RUN_FAILURE_MEASUREMENT = "ClusterLoader2Run"
 
 
 def measurement_and_group(file_name):
     """Return (measurement, group) for a CL2 report file name, or None for other files.
 
-    The config produces only these report types. GenericPrometheusQuery file names are
-    "GenericPrometheusQuery <measurement>_<group>_<timestamp>.json", and the measurement
-    name can contain spaces and underscores.
+    CL2 names reports "<measurement>_<group>_<timestamp>.json". For GenericPrometheusQuery,
+    <measurement> is "GenericPrometheusQuery <query name>" or "GenericPrometheusQuery_<query name>",
+    and the query name is used, as in v1.
     """
-    if file_name.startswith(POD_STARTUP_LATENCY_PREFIX):
-        return "PodStartupLatency_PodStartupLatency", file_name.split("_")[2]
-    if file_name.startswith(API_RESPONSIVENESS_PREFIX):
-        return API_RESPONSIVENESS_PREFIX, file_name.split("_")[1]
-    if file_name.startswith((PROMETHEUS_QUERY_PREFIX + " ", PROMETHEUS_QUERY_PREFIX + "_")):
-        parts = file_name[len(PROMETHEUS_QUERY_PREFIX) + 1:].split("_")
-        for i in range(len(parts) - 1, 0, -1):
-            if "T" in parts[i]:
-                return "_".join(parts[:i - 1]).rstrip("_"), parts[i - 1]
-    return None
+    if not file_name.startswith(REPORT_PREFIXES):
+        return None
+    measurement, group, _ = file_name.rsplit("_", 2)
+    for prefix in PROMETHEUS_QUERY_PREFIXES:
+        measurement = measurement.removeprefix(prefix)
+    return measurement, group
 
 
 def junit_status(junit_file):
@@ -64,8 +69,21 @@ def cloud_info(cluster):
     }
 
 
-def build_records(report_dir, overrides, cluster, start_timestamp, observability_tool, trigger_reason, now):
-    status, failure = junit_status(os.path.join(report_dir, "junit.xml"))
+def build_records(report_dir, overrides, cluster, start_timestamp, observability_tool, trigger_reason, now,
+                  failure_reason=None):
+    """Return the result records for a run.
+
+    If junit.xml is missing, for example because CL2 was OOM-killed, the records get status
+    "failure" and one extra run-level record holds failure_reason, so the failed run is still stored.
+    """
+    junit_file = os.path.join(report_dir, "junit.xml")
+    junit_missing = not os.path.isfile(junit_file)
+    if junit_missing:
+        status = "failure"
+        failure = f"junit.xml not found. {failure_reason or 'No termination reason available.'}"
+        logger.warning("FAILED BENCHMARK: %s", failure)
+    else:
+        status, failure = junit_status(junit_file)
     namespaces = overrides["CL2_FORTIO_NAMESPACES"]
     deployments_per_namespace = overrides["CL2_FORTIO_DEPLOYMENTS_PER_NAMESPACE"]
     servers_per_deployment = overrides["CL2_FORTIO_SERVERS_PER_DEPLOYMENT"]
@@ -110,11 +128,14 @@ def build_records(report_dir, overrides, cluster, start_timestamp, observability
             continue
         with open(os.path.join(report_dir, file_name), encoding="utf-8") as report:
             data = json.load(report)
-        items = data["dataItems"] if "dataItems" in data else [data]
+        # Queries with no samples, such as the Retina ones on an ACNS cluster, have "dataItems": null.
+        items = (data["dataItems"] or []) if "dataItems" in data else [data]
         if not items:
             logger.warning("No data items in %s", file_name)
         measurement, group = names
         records.extend({**template, "group": group, "measurement": measurement, "result": item} for item in items)
+    if junit_missing:
+        records.append({**template, "group": "scale-test", "measurement": RUN_FAILURE_MEASUREMENT, "result": None})
     return records
 
 
@@ -127,6 +148,8 @@ def parse_args(argv=None):
     parser.add_argument("--observability-tool", required=True, help="Observability tool under test, e.g. acns")
     parser.add_argument("--trigger-reason", required=True, help="Why the run started, e.g. Schedule or Manual")
     parser.add_argument("--records-file", required=True, help="Output file, one JSON record per line")
+    parser.add_argument("--failure-reason", default="",
+                        help="Job and container termination reason, recorded if junit.xml is missing")
     return parser.parse_args(argv)
 
 
@@ -145,6 +168,7 @@ def main(argv=None):
         args.observability_tool,
         args.trigger_reason,
         datetime.now(timezone.utc),
+        args.failure_reason,
     )
     if not records:
         raise SystemExit(f"FAILED RESULT COLLECTION: no measurement records in {args.report_dir}")

@@ -13,16 +13,16 @@ import lib.util.asi_dashboard
 # results stay comparable.
 
 # Pipeline variable, set where the pipeline is registered so the subscription isn't in the
-# repo. The subscription needs the AdvancedNetworkingFlowLogsPreview feature registered, or
-# the ContainerNetworkLog CRD is never installed. The default service connection needs
-# Contributor on it.
+# repo. The default service connection needs Contributor and Azure Kubernetes Service RBAC
+# Cluster Admin on it, because the cluster uses Azure RBAC for kubectl access.
 SUBSCRIPTION_ID = "$(TELESCOPE_SUBSCRIPTION_ID)"
 RESOURCE_GROUP = "$(RUN_ID)"
 LOCATION = "canadacentral"
 CLUSTER = "cnl-scale"
 NAMESPACE = "clusterloader2"
 CL2_CONFIG_DIR = "$(Pipeline.Workspace)/s/kcl/container_network_logs/cl2-config"
-REPORT_DIR = "/tmp/cl2-reports"
+# Azure Pipelines empties Agent.TempDirectory after each job, so a reused agent has no old reports.
+REPORT_DIR = "$(Agent.TempDirectory)/cl2-reports"
 # Passed between steps: the collect step writes RECORDS_FILE, the format step turns it into
 # RESULT_FILE, and UploadResult uploads RESULT_FILE.
 RECORDS_FILE = "/tmp/cnl-records.jsonl"
@@ -41,7 +41,8 @@ TRAFFIC_POOL = azure.NodePool {
     sku = "Standard_D4s_v5"
     count = 1000
     maxPods = 250
-    labels = "slo=true scale-test=true"
+    # v1 also set slo=true, but nothing reads it. NodePool quotes labels, so it takes only one.
+    labels = "scale-test=true"
 }
 # Lifecycle tags on the per-run resource group and cluster. The shell evaluates the dates
 # when the step runs. deletion_due_time is the v1 deletion delay (20 hours). A safety net
@@ -83,18 +84,17 @@ output = ap.Pipeline {
                         LOCATION,
                         SUBSCRIPTION_ID,
                         tags = LIFECYCLE_TAGS),
-                    # aks-preview like v1, so the ACNS arguments match the v1 cluster.
                     # Container network logs need the monitoring add-on (Container Insights).
                     azure.AzCli(
                         "Create AKS cluster",
                         """
-az extension add --name aks-preview --allow-preview true --upgrade --yes
 az aks create \\
   --name "${CLUSTER}" \\
   --resource-group "${RESOURCE_GROUP}" \\
   --subscription "${SUBSCRIPTION_ID}" \\
   --location "${LOCATION}" \\
   --tier standard \\
+  --no-ssh-key \\
   --enable-aad \\
   --enable-azure-rbac \\
   --disable-local-accounts \\
@@ -155,7 +155,7 @@ done
 deadline=$(( $(date +%s) + 300 ))
 until kubectl get crd containernetworklogs.acn.azure.com; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    echo "FAILED CLUSTER CHECK: ContainerNetworkLog CRD not installed after 300 seconds. Check that AdvancedNetworkingFlowLogsPreview is registered in the subscription."
+    echo "FAILED CLUSTER CHECK: ContainerNetworkLog CRD not installed after 300 seconds"
     exit 1
   fi
   sleep 10
@@ -183,26 +183,49 @@ kubectl apply -f "$(Pipeline.Workspace)/s/kcl/container_network_logs/manifests/c
                         continueOnError = True),
                     common.RecordCurrentTime("BENCHMARK_END_TIME"),
                     # The cl2-results sidecar prints the report directory as a base64 tarball
-                    # between two markers when the pod stops (manifests/cl2.yaml).
+                    # between two markers when the pod stops (manifests/cl2.yaml). If CL2 stops
+                    # before it writes reports, for example when it is OOM-killed, the Job and
+                    # container termination reason goes to the collector, which uploads a
+                    # run-level failure record. The last check step then fails the job.
                     azure.AzCli(
                         "Collect ClusterLoader2 results",
                         """
+mkdir -p "${REPORT_DIR}"
 pod=$(kubectl get pods \\
   --namespace "${NAMESPACE}" \\
   --selector job-name=cl2 \\
-  --output jsonpath='{.items[0].metadata.name}')
-kubectl logs \\
+  --output jsonpath='{.items[*].metadata.name}')
+job_conditions=$(kubectl get job cl2 \\
   --namespace "${NAMESPACE}" \\
-  "$pod" \\
-  --container cl2-results > /tmp/cl2-results.log
-if ! grep -qx CL2_REPORTS_END /tmp/cl2-results.log; then
-  echo "FAILED RESULT COLLECTION: the cl2-results container printed no reports"
-  exit 1
+  --output json \\
+  | jq -r '[.status.conditions[]? | select(.status == "True") | .type + " (" + (.reason // "no reason") + ")"] | join(", ")')
+if [ -z "$job_conditions" ]; then
+  job_conditions="none, the Job was still running"
 fi
-mkdir -p "${REPORT_DIR}"
-sed -n '/^CL2_REPORTS_BEGIN$/,/^CL2_REPORTS_END$/{//!p}' /tmp/cl2-results.log \\
-  | base64 -d \\
-  | tar -xzf - -C "${REPORT_DIR}"
+failure_reason="Job conditions: $job_conditions."
+if [ -n "$pod" ]; then
+  cl2_state=$(kubectl get pod "$pod" \\
+    --namespace "${NAMESPACE}" \\
+    --output json \\
+    | jq -r '.status.containerStatuses[]? | select(.name == "cl2") | .state | to_entries[0] | .key + (if .value.reason then " " + .value.reason else "" end) + (if .value.exitCode != null then ", exit code " + (.value.exitCode | tostring) else "" end)')
+  if [ -z "$cl2_state" ]; then
+    cl2_state="not started"
+  fi
+  failure_reason="$failure_reason cl2 container: $cl2_state."
+  if kubectl logs \\
+      --namespace "${NAMESPACE}" \\
+      "$pod" \\
+      --container cl2-results > /tmp/cl2-results.log \\
+    && grep -qx CL2_REPORTS_END /tmp/cl2-results.log; then
+    sed -n '/^CL2_REPORTS_BEGIN$/,/^CL2_REPORTS_END$/{//!p}' /tmp/cl2-results.log \\
+      | base64 -d \\
+      | tar -xzf - -C "${REPORT_DIR}"
+  else
+    echo "##vso[task.logissue type=warning]The cl2-results container printed no reports. $failure_reason"
+  fi
+else
+  failure_reason="$failure_reason No ClusterLoader2 pod found."
+fi
 ls -l "${REPORT_DIR}"
 
 az aks show \\
@@ -220,7 +243,8 @@ python3 container_network_logs/collect_results.py \\
   --start-timestamp "$(BENCHMARK_START_TIME)" \\
   --observability-tool acns \\
   --trigger-reason "$(Build.Reason)" \\
-  --records-file "${RECORDS_FILE}"
+  --records-file "${RECORDS_FILE}" \\
+  --failure-reason "$failure_reason"
 """),
                     # One JSON line per measurement data item, in the envelope Telescope result
                     # storage expects. Printed to the log, then uploaded by the next step.
@@ -257,6 +281,11 @@ complete=$(kubectl get job cl2 \\
   --output jsonpath='{.status.conditions[?(@.type=="Complete")].status}')
 if [ "$complete" != "True" ]; then
   echo "FAILED BENCHMARK: ClusterLoader2 Job ${NAMESPACE}/cl2 did not complete successfully"
+  exit 1
+fi
+# Catches a completed Job whose records still say "failure", for example without junit.xml.
+if ! jq -se 'all(.status == "success")' "${RECORDS_FILE}" > /dev/null; then
+  echo "FAILED BENCHMARK: some result records have status failure, see ${RECORDS_FILE}"
   exit 1
 fi
 """),

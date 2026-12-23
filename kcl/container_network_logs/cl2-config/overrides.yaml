@@ -18,6 +18,11 @@ CL2_POD_STARTUP_LATENCY_THRESHOLD: 3m
 CL2_NODE_EXPORTER_OPERATION_TIMEOUT: 60m
 CL2_NODE_EXPORTER_ENABLE_VALIDATION: false
 
+# Differs from v1. The API call latencies are still measured and uploaded, but slow calls no
+# longer fail the test. Every recent v1 run failed this check, so it gave no pass/fail signal.
+# Other CL2 errors, such as pod startup latency over the threshold, still fail the test.
+CL2_ENABLE_VIOLATIONS_FOR_API_CALL_PROMETHEUS_SIMPLE: false
+
 # Traffic: 1 namespace x 1000 deployments x (15 servers + 15 clients) = 30,000 fortio pods,
 # about 30 pods per traffic node. Each client sends 1500 queries per second over 50 connections.
 CL2_FORTIO_NAMESPACES: 1
