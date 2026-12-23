@@ -215,7 +215,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -1965,7 +1966,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -3821,7 +3823,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -5609,7 +5612,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -7466,7 +7470,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -9254,7 +9259,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -11111,7 +11117,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \
@@ -12900,7 +12907,8 @@ stages:
             --vnet-name "large-scale-net" \
             --subscription "854c9ddb-fe9e-4aea-8d58-99ed88282881"
 
-          # Keep the first IP configuration and its subnet association unchanged.
+          # Only the first IP configuration can specify --vnet-name.
+          # Azure Firewall rejects multiple subnet references, even to the same subnet.
           for ((index = 2; index <= 10; index++)); do
             az network public-ip create \
               --resource-group "$(RUN_ID)" \

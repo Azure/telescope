@@ -43,7 +43,8 @@ az network firewall ip-config create \\
   --vnet-name "${vnetName}" \\
   --subscription "${subscription}"
 
-# Keep the first IP configuration and its subnet association unchanged.
+# Only the first IP configuration can specify --vnet-name.
+# Azure Firewall rejects multiple subnet references, even to the same subnet.
 for ((index = 2; index <= ${publicIpCount}; index++)); do
   az network public-ip create \\
     --resource-group "${resourceGroup}" \\
