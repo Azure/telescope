@@ -21,13 +21,6 @@ SetupFirewallForSubnet = lambda \
     script = """
 az extension add --name azure-firewall
 
-az network public-ip create \\
-  --resource-group "${resourceGroup}" \\
-  --name "${name}-pip" \\
-  --sku Standard \\
-  --location "${location}" \\
-  --subscription "${subscription}"
-
 az network firewall create \\
   --resource-group "${resourceGroup}" \\
   --name "${name}" \\
@@ -35,17 +28,13 @@ az network firewall create \\
   --enable-dns-proxy true \\
 ${minCapacityArg}${maxCapacityArg}  --subscription "${subscription}"
 
-az network firewall ip-config create \\
-  --resource-group "${resourceGroup}" \\
-  --firewall-name "${name}" \\
-  --name "${name}-ipconfig" \\
-  --public-ip-address "${name}-pip" \\
-  --vnet-name "${vnetName}" \\
-  --subscription "${subscription}"
+for ((index = 1; index <= ${publicIpCount}; index++)); do
+  vnet_args=()
+  if ((index == 1)); then
+    # Only the first IP configuration can specify --vnet-name; Azure Firewall rejects multiple subnet references.
+    vnet_args=(--vnet-name "${vnetName}")
+  fi
 
-# Only the first IP configuration can specify --vnet-name.
-# Azure Firewall rejects multiple subnet references, even to the same subnet.
-for ((index = 2; index <= ${publicIpCount}; index++)); do
   az network public-ip create \\
     --resource-group "${resourceGroup}" \\
     --name "${name}-pip-$index" \\
@@ -58,6 +47,7 @@ for ((index = 2; index <= ${publicIpCount}; index++)); do
     --firewall-name "${name}" \\
     --name "${name}-ipconfig-$index" \\
     --public-ip-address "${name}-pip-$index" \\
+    "\${vnet_args[@]}" \\
     --subscription "${subscription}"
 done
 
