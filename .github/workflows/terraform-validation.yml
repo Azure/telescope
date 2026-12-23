@@ -1,7 +1,6 @@
 name: Terraform Validation
 
-# Static checks only. Privileged steps (terraform test / azure/login) live in
-# terraform-integration.yml. See MSRC #127928 / IcM 31000000665395.
+# Static checks only. Terraform integration tests and plans are disabled.
 
 on:
   pull_request:
