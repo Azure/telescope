@@ -47,3 +47,4 @@ jobs:
 
           check_scenario cas-c2n200p200np4 azure cas
           check_scenario k8s-os-disk azure machine-type
+          check_scenario ccp-provisioning azure-H2 ccp-h2
