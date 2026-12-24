@@ -1,3 +1,8 @@
+mock_provider "azurerm" {
+  source = "./tests"
+}
+mock_provider "azapi" {}
+
 variables {
   scenario_type  = "perf-eval"
   scenario_name  = "my_scenario"
@@ -194,14 +199,15 @@ run "valid_aks_os_disk_size_gb" {
 run "valid_aks_os_type" {
   command = plan
 
+  # Mock plans do not supply AzureRM's Linux default.
   assert {
-    condition     = module.aks["test"].aks_cluster_nood_pools["client"].os_type == "Linux"
-    error_message = "Expected: Linux \n Actual: ${module.aks["test"].aks_cluster_nood_pools["client"].os_type}"
+    condition     = module.aks["test"].aks_cluster_nood_pools["client"].os_type == null
+    error_message = "Expected the client pool to leave os_type unset for AzureRM."
   }
 
   assert {
-    condition     = module.aks["test"].aks_cluster_nood_pools["server"].os_type == "Linux"
-    error_message = "Expected: Linux \n Actual: ${module.aks["test"].aks_cluster_nood_pools["server"].os_type}"
+    condition     = module.aks["test"].aks_cluster_nood_pools["server"].os_type == null
+    error_message = "Expected the server pool to leave os_type unset for AzureRM."
   }
 
   assert {

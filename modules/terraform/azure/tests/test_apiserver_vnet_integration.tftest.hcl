@@ -1,6 +1,7 @@
 mock_provider "azurerm" {
   source = "./tests"
 }
+mock_provider "azapi" {}
 
 variables {
   scenario_type  = "perf-eval"

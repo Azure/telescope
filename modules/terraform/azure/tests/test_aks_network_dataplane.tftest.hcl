@@ -1,3 +1,8 @@
+mock_provider "azurerm" {
+  source = "./tests"
+}
+mock_provider "azapi" {}
+
 variables {
   scenario_type  = "perf-eval"
   scenario_name  = "my_scenario"
@@ -154,9 +159,10 @@ run "valid_no_network_policy_and_dataplane_defined" {
     ]
   }
 
+  # Mock plans do not supply AzureRM's "azure" default.
   assert {
-    condition     = module.aks["test"].aks_cluster.network_profile[0].network_data_plane == "azure"
-    error_message = "Expected: 'azure' (default) \n Actual:  ${module.aks["test"].aks_cluster.network_profile[0].network_data_plane}"
+    condition     = module.aks["test"].aks_cluster.network_profile[0].network_data_plane == null
+    error_message = "Expected network_data_plane to remain unset for AzureRM."
   }
 
   # Note: The network_policy attribute is assigned a value only during the resource creation (apply) phase.

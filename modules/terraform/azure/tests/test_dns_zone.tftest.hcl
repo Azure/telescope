@@ -1,3 +1,8 @@
+mock_provider "azurerm" {
+  source = "./tests"
+}
+mock_provider "azapi" {}
+
 variables {
   scenario_type  = "perf-eval"
   scenario_name  = "dns_zone_test"
