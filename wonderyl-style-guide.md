@@ -335,6 +335,11 @@ discover them. *(PR [#1127](https://github.com/Azure/telescope/pull/1127))*
 `logging.setLevel` already accepts string level names — read the docs before adding adapter
 logic. *(PR [#1165](https://github.com/Azure/telescope/pull/1165))*
 
+## Prefer established modules and the Azure SDK
+
+Don't reinvent the wheel. Use well-known Python modules or the Azure SDK where applicable
+instead of writing custom implementations.
+
 ---
 
 # Testing
