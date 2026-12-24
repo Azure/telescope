@@ -27,3 +27,12 @@ jobs:
 
       - run: terraform init -backend=false -input=false
       - run: terraform test
+
+      - name: Check CAS scenario with mocked Azure providers
+        if: matrix.cloud == 'azure'
+        run: |
+          scenario="$GITHUB_WORKSPACE/scenarios/perf-eval/cas-c2n200p200np4"
+          json=$(jq -c '. + {creation_time: (now | todateiso8601)}' "$scenario/terraform-test-inputs/azure.json")
+          terraform test -test-directory=scenario-tests \
+            -var-file="$scenario/terraform-inputs/azure.tfvars" \
+            -var="json_input=$json"
