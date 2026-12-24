@@ -32,12 +32,18 @@ jobs:
         if: matrix.cloud == 'azure'
         run: terraform test -test-directory=scenario-tests -filter=scenario-tests/aks-topologies.tftest.hcl
 
-      - name: Check CAS scenario with mocked Azure providers
+      - name: Check benchmark scenarios with mocked Azure providers
         if: matrix.cloud == 'azure'
         run: |
-          scenario="$GITHUB_WORKSPACE/scenarios/perf-eval/cas-c2n200p200np4"
-          json=$(jq -c '. + {creation_time: (now | todateiso8601)}' "$scenario/terraform-test-inputs/azure.json")
-          terraform test -test-directory=scenario-tests \
-            -filter=scenario-tests/cas.tftest.hcl \
-            -var-file="$scenario/terraform-inputs/azure.tfvars" \
-            -var="json_input=$json"
+          check_scenario() {
+            local scenario="$GITHUB_WORKSPACE/scenarios/perf-eval/$1" input="$2" test="$3"
+            local json
+            json=$(jq -c '. + {creation_time: (now | todateiso8601)}' "$scenario/terraform-test-inputs/$input.json")
+            terraform test -test-directory=scenario-tests \
+              -filter="scenario-tests/$test.tftest.hcl" \
+              -var-file="$scenario/terraform-inputs/$input.tfvars" \
+              -var="json_input=$json"
+          }
+
+          check_scenario cas-c2n200p200np4 azure cas
+          check_scenario k8s-os-disk azure machine-type
