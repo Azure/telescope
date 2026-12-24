@@ -1,13 +1,7 @@
 mock_provider "azurerm" {
   source = "./tests"
-
-  mock_data "azurerm_client_config" {
-    defaults = {
-      tenant_id = "00000000-0000-0000-0000-000000000000"
-      object_id = "12345678-1234-5678-9abc-def012345678"
-    }
-  }
 }
+mock_provider "azapi" {}
 
 # Command assertions use dry_run; do not install CLI extensions during tests.
 override_resource {
