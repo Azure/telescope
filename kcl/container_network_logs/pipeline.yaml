@@ -1,0 +1,509 @@
+name: Container Network Logs Observability
+pool: AKS-Telescope-Airlock
+trigger: none
+pr: none
+schedules:
+- cron: '0 3 * * *'
+  displayName: Daily 3AM UTC
+  branches:
+    include:
+    - v2
+  always: true
+stages:
+- stage: acns
+  displayName: Azure CNI Overlay with ACNS container network logs
+  jobs:
+  - job: container_network_logs
+    displayName: Container network logs scale test
+    timeoutInMinutes: 720
+    steps:
+    - bash: |
+        set -eo pipefail
+
+        job_id="$(System.JobId)"
+        RUN_ID=$(Build.BuildId)-${job_id:0:8}
+        echo "Run ID: $RUN_ID"
+
+        echo "##vso[task.setvariable variable=RUN_ID]$RUN_ID"
+      displayName: Set Run ID
+    - bash: |-
+        set -exo pipefail
+        pip3 install --upgrade "pip<24"
+        pip3 install -r $(Pipeline.Workspace)/s/modules/python/requirements.txt
+      displayName: Install Python dependencies
+    - task: KubeloginInstaller@0
+      inputs:
+        gitHubConnection: telescope (1)
+      displayName: Install kubelogin
+      env:
+        USE_AUTHORIZATION_FOR_API_CALL: 'true'
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az account set --subscription "$(TELESCOPE_SUBSCRIPTION_ID)"
+          az config set defaults.location="canadacentral"
+          az account show
+      displayName: Login to Azure
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az group create \
+            --name "$(RUN_ID)" \
+            --location "canadacentral" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+          --tags owner=aks creation_time=$(date -u +%Y-%m-%dT%H:%M:%SZ) deletion_due_time=$(date -u -d '+20 hours' +%Y-%m-%dT%H:%M:%SZ)
+      displayName: Create resource group in canadacentral ($(TELESCOPE_SUBSCRIPTION_ID))
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az aks create \
+            --name "cnl-scale" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --location "canadacentral" \
+            --tier standard \
+            --no-ssh-key \
+            --enable-aad \
+            --enable-azure-rbac \
+            --disable-local-accounts \
+            --network-plugin azure \
+            --network-plugin-mode overlay \
+            --network-dataplane cilium \
+            --pod-cidr 100.64.0.0/10 \
+            --enable-acns \
+            --enable-container-network-logs \
+            --enable-high-log-scale-mode \
+            --enable-addons monitoring \
+            --load-balancer-managed-outbound-ip-count 20 \
+            --max-pods 250 \
+            --nodepool-name default \
+            --node-count 5 \
+            --node-vm-size Standard_D4s_v5 \
+            --tags SkipAKSCluster=true owner=aks creation_time=$(date -u +%Y-%m-%dT%H:%M:%SZ) deletion_due_time=$(date -u -d '+20 hours' +%Y-%m-%dT%H:%M:%SZ)
+      displayName: Create AKS cluster
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          create_node_pool() {
+            local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
+            deadline=$(($(date +%s) + 600))
+            while :; do
+              attempt=$((attempt + 1))
+              if output=$(az aks nodepool add "$@" 2>&1); then
+                rc=0
+              else
+                rc=$?
+              fi
+              echo "$output"
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if echo "$output" | grep -qiE "OperationNotAllowed"; then
+                now=$(date +%s)
+                if [ "$now" -ge "$deadline" ]; then
+                  echo "Retriable error persisted past 600s retry window ($attempt attempts); giving up."
+                  return "$rc"
+                fi
+                remaining_retry_seconds=$((deadline - now))
+                echo "Attempt $attempt matched retriable pattern; retrying in $sleep_between seconds ($remaining_retry_seconds seconds remain in retry window)."
+                sleep "$sleep_between"
+              else
+                echo "Non-retriable error (rc=$rc); giving up after attempt $attempt."
+                return "$rc"
+              fi
+            done
+          }
+
+
+          create_node_pool \
+            --cluster-name "cnl-scale" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --name "prompool" \
+            --node-count 1 \
+            --node-vm-size "Standard_D32s_v5" \
+            --mode User \
+            --labels "prometheus=true"
+      displayName: Create node pool prompool
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          create_node_pool() {
+            local deadline sleep_between=30 attempt=0 output rc now remaining_retry_seconds
+            deadline=$(($(date +%s) + 600))
+            while :; do
+              attempt=$((attempt + 1))
+              if output=$(az aks nodepool add "$@" 2>&1); then
+                rc=0
+              else
+                rc=$?
+              fi
+              echo "$output"
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if echo "$output" | grep -qiE "OperationNotAllowed"; then
+                now=$(date +%s)
+                if [ "$now" -ge "$deadline" ]; then
+                  echo "Retriable error persisted past 600s retry window ($attempt attempts); giving up."
+                  return "$rc"
+                fi
+                remaining_retry_seconds=$((deadline - now))
+                echo "Attempt $attempt matched retriable pattern; retrying in $sleep_between seconds ($remaining_retry_seconds seconds remain in retry window)."
+                sleep "$sleep_between"
+              else
+                echo "Non-retriable error (rc=$rc); giving up after attempt $attempt."
+                return "$rc"
+              fi
+            done
+          }
+
+
+          create_node_pool \
+            --cluster-name "cnl-scale" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --name "traffic" \
+            --node-count 1000 \
+            --node-vm-size "Standard_D4s_v5" \
+            --mode User \
+            --labels "scale-test=true" \
+            --max-pods 250
+      displayName: Create node pool traffic
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az aks get-credentials \
+            --name "cnl-scale" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --overwrite-existing
+      displayName: Get credentials for cnl-scale
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |-
+          set -exo pipefail
+          kubelogin convert-kubeconfig -l azurecli
+      displayName: Convert kubeconfig to Entra ID login
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          expected_nodes=1006
+          while :; do
+            ready_nodes=$(kubectl get nodes --output json \
+              | jq '[.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length')
+            echo "Ready nodes: $ready_nodes / $expected_nodes"
+            if [ "$ready_nodes" -ge "$expected_nodes" ]; then
+              break
+            fi
+            sleep 30
+          done
+      displayName: Wait for all nodes to be Ready
+      timeoutInMinutes: 60
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          deadline=$(( $(date +%s) + 300 ))
+          until kubectl get crd containernetworklogs.acn.azure.com; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "FAILED CLUSTER CHECK: ContainerNetworkLog CRD not installed after 300 seconds"
+              exit 1
+            fi
+            sleep 10
+          done
+      displayName: Wait for ContainerNetworkLog CRD
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "BENCHMARK_START_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=BENCHMARK_START_TIME]$TIMESTAMP"
+      displayName: Record current time as BENCHMARK_START_TIME
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          kubectl create namespace "clusterloader2"
+          tar -czf /tmp/cl2-config.tar.gz -C "$(Pipeline.Workspace)/s/kcl/container_network_logs/cl2-config" .
+          kubectl create configmap cl2-config \
+            --namespace "clusterloader2" \
+            --from-file=cl2-config.tar.gz=/tmp/cl2-config.tar.gz
+          kubectl apply -f "$(Pipeline.Workspace)/s/kcl/container_network_logs/manifests/cl2.yaml"
+      displayName: Start ClusterLoader2
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          set -euo pipefail
+
+          if ! kubectl -n "clusterloader2" get job "cl2" >/dev/null; then
+              echo "##[error]Kubernetes Job clusterloader2/cl2 does not exist or cannot be read"
+              exit 1
+          fi
+
+          log_cursor=""
+          fetch_logs() {
+              poll_start=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+              since_args=()
+              if [ -n "$log_cursor" ]; then
+                  since_args=("--since-time=$log_cursor")
+              fi
+              if timeout --kill-after=5s 15s kubectl --request-timeout=15s -n "clusterloader2" logs         -l job-name="cl2" --all-containers --timestamps --prefix --tail=-1         --ignore-errors=true         "${since_args[@]}"; then
+                  log_cursor="$poll_start"
+              else
+                  echo "##[warning]Unable to read logs for Kubernetes Job clusterloader2/cl2; retaining the previous log cursor"
+              fi
+          }
+
+          deadline=$(( $(date +%s) + 21600 ))
+          final=""
+          while true; do
+              conditions=$(kubectl -n "clusterloader2" get job "cl2" -o jsonpath='C={.status.conditions[?(@.type=="Complete")].status} F={.status.conditions[?(@.type=="Failed")].status}' 2>/dev/null || true)
+              case "$conditions" in
+              *"C=True"*) final="complete"; break ;;
+              *"F=True"*) final="failed"; break ;;
+              esac
+
+              remaining=$(( deadline - $(date +%s) ))
+              if [ "$remaining" -le 0 ]; then
+                  break
+              fi
+
+              fetch_logs
+
+              remaining=$(( deadline - $(date +%s) ))
+              if [ "$remaining" -gt 0 ]; then
+                  sleep "$(( remaining < 60 ? remaining : 60 ))"
+              fi
+          done
+
+          fetch_logs
+          if [ "$final" != "complete" ]; then
+              kubectl -n "clusterloader2" describe job "cl2" || true
+              kubectl -n "clusterloader2" describe pods -l job-name="cl2" || true
+              exit 1
+          fi
+      continueOnError: true
+      displayName: 'Wait for k8s job to finish: cl2'
+    - bash: |
+        set -exo pipefail
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+        echo "BENCHMARK_END_TIME: $TIMESTAMP"
+        echo "##vso[task.setvariable variable=BENCHMARK_END_TIME]$TIMESTAMP"
+      displayName: Record current time as BENCHMARK_END_TIME
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          mkdir -p "$(Agent.TempDirectory)/cl2-reports"
+          pod=$(kubectl get pods \
+            --namespace "clusterloader2" \
+            --selector job-name=cl2 \
+            --output jsonpath='{.items[*].metadata.name}')
+          job_conditions=$(kubectl get job cl2 \
+            --namespace "clusterloader2" \
+            --output json \
+            | jq -r '[.status.conditions[]? | select(.status == "True") | .type + " (" + (.reason // "no reason") + ")"] | join(", ")')
+          if [ -z "$job_conditions" ]; then
+            job_conditions="none, the Job was still running"
+          fi
+          failure_reason="Job conditions: $job_conditions."
+          if [ -n "$pod" ]; then
+            cl2_state=$(kubectl get pod "$pod" \
+              --namespace "clusterloader2" \
+              --output json \
+              | jq -r '.status.containerStatuses[]? | select(.name == "cl2") | .state | to_entries[0] | .key + (if .value.reason then " " + .value.reason else "" end) + (if .value.exitCode != null then ", exit code " + (.value.exitCode | tostring) else "" end)')
+            if [ -z "$cl2_state" ]; then
+              cl2_state="not started"
+            fi
+            failure_reason="$failure_reason cl2 container: $cl2_state."
+            if kubectl logs \
+                --namespace "clusterloader2" \
+                "$pod" \
+                --container cl2-results > /tmp/cl2-results.log \
+              && grep -qx CL2_REPORTS_END /tmp/cl2-results.log; then
+              sed -n '/^CL2_REPORTS_BEGIN$/,/^CL2_REPORTS_END$/{//!p}' /tmp/cl2-results.log \
+                | base64 -d \
+                | tar -xzf - -C "$(Agent.TempDirectory)/cl2-reports"
+            else
+              echo "##vso[task.logissue type=warning]The cl2-results container printed no reports. $failure_reason"
+            fi
+          else
+            failure_reason="$failure_reason No ClusterLoader2 pod found."
+          fi
+          ls -l "$(Agent.TempDirectory)/cl2-reports"
+
+          az aks show \
+            --name "cnl-scale" \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --output json > /tmp/aks-cluster.json
+
+          cd "$(Pipeline.Workspace)/s/modules/python"
+          export PYTHONPATH=$PYTHONPATH:$(pwd)
+          python3 container_network_logs/collect_results.py \
+            --report-dir "$(Agent.TempDirectory)/cl2-reports" \
+            --overrides-file "$(Pipeline.Workspace)/s/kcl/container_network_logs/cl2-config/overrides.yaml" \
+            --cluster-info-file /tmp/aks-cluster.json \
+            --start-timestamp "$(BENCHMARK_START_TIME)" \
+            --observability-tool acns \
+            --trigger-reason "$(Build.Reason)" \
+            --records-file "/tmp/cnl-records.jsonl" \
+            --failure-reason "$failure_reason"
+      displayName: Collect ClusterLoader2 results
+    - bash: |
+        set -exo pipefail
+        jq -c '{
+          timestamp: .timestamp,
+          run_id: "$(RUN_ID)",
+          run_url: "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)",
+          pipeline: "$(Build.DefinitionName)",
+          result: .
+        }' "/tmp/cnl-records.jsonl" > "/tmp/run-result.json"
+        cat "/tmp/run-result.json"
+      displayName: Format results
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          az storage blob upload \
+            --account-name "telescopev2" \
+            --subscription "137f0351-8235-42a6-ac7a-6b46be2d21c7" \
+            --container-name "aks" \
+            --name "$(RUN_ID)/run-result.json" \
+            --file /tmp/run-result.json \
+            --auth-mode key
+      displayName: Upload result to storage account
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          RESOURCE_UID=$(az aks show \
+            --resource-group "$(RUN_ID)" \
+            --name "cnl-scale" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --query "resourceUid" -o tsv)
+
+          if [ -z "$RESOURCE_UID" ]; then
+            echo "##[warning]Failed to fetch resourceUid, skipping ASI URL"
+            exit 1
+          fi
+
+          END_TIME="$(BENCHMARK_END_TIME)"
+          if [ -z "$END_TIME" ]; then
+            END_TIME=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+          fi
+
+          FROM_ENCODED=$(echo "$(BENCHMARK_START_TIME)" | sed 's/:/%3A/g')
+          TO_ENCODED=$(echo "$END_TIME" | sed 's/:/%3A/g')
+
+          echo "============================================"
+          echo "ASI Managed Cluster Dashboard URL:"
+          echo "https://asi.azure.ms/services/AKS/pages/Managed%20Cluster?clusterVersion=$RESOURCE_UID&globalFrom=$FROM_ENCODED&globalTo=$TO_ENCODED"
+          echo ""
+          echo "ASI API Server Analyzer URL:"
+          echo "https://asi.azure.ms/services/AKS/pages/API%20Server%20Analyzer?clusterVersion=$RESOURCE_UID&globalFrom=$FROM_ENCODED&globalTo=$TO_ENCODED"
+          echo "============================================"
+      condition: always()
+      continueOnError: true
+      displayName: Print ASI dashboard URL
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          complete=$(kubectl get job cl2 \
+            --namespace "clusterloader2" \
+            --output jsonpath='{.status.conditions[?(@.type=="Complete")].status}')
+          if [ "$complete" != "True" ]; then
+            echo "FAILED BENCHMARK: ClusterLoader2 Job clusterloader2/cl2 did not complete successfully"
+            exit 1
+          fi
+          # Catches a completed Job whose records still say "failure", for example without junit.xml.
+          if ! jq -se 'all(.status == "success")' "/tmp/cnl-records.jsonl" > /dev/null; then
+            echo "FAILED BENCHMARK: some result records have status failure, see /tmp/cnl-records.jsonl"
+            exit 1
+          fi
+      displayName: Check ClusterLoader2 result
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: Azure-for-Telescope-internal
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -exo pipefail
+          for NODE_RG in $(az aks list \
+            --resource-group "$(RUN_ID)" \
+            --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+            --query "[].nodeResourceGroup" \
+            --output tsv); do
+            echo "Checking VMSS rolling upgrades in node resource group: $NODE_RG"
+            for VMSS in $(az vmss list \
+              --resource-group "$NODE_RG" \
+              --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+              --query "[].name" \
+              --output tsv); do
+              echo "Attempting to cancel rolling upgrade for VMSS: $VMSS"
+              az vmss rolling-upgrade cancel \
+                --resource-group "$NODE_RG" \
+                --name "$VMSS" \
+                --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" \
+                && echo "Cancelled rolling upgrade for $VMSS." \
+                || echo "No active rolling upgrade to cancel for $VMSS (or cancel not applicable)."
+            done
+          done
+
+          az group delete --name "$(RUN_ID)" --subscription "$(TELESCOPE_SUBSCRIPTION_ID)" --yes
+      condition: always()
+      displayName: Delete resource group ($(TELESCOPE_SUBSCRIPTION_ID))
