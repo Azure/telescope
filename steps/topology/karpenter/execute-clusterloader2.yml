@@ -10,6 +10,12 @@ parameters:
   default: {}
 
 steps:
+# TEMP: pause for manual modifications before tests start
+- bash: |
+    echo "Pausing for 30 minutes before running tests..."
+    sleep 1800
+  displayName: "TEMP: Pause 30 min before tests"
+  timeoutInMinutes: 35
 - template: /steps/engine/clusterloader2/autoscale/execute.yml
   parameters:
     cloud: ${{ parameters.cloud }}
