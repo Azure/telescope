@@ -227,13 +227,6 @@ jobs:
         set -exo pipefail
         az extension add --name azure-firewall
 
-        az network public-ip create \
-          --resource-group "$(RUN_ID)" \
-          --name "large-scale-firewall-pip" \
-          --sku Standard \
-          --location "$(location)" \
-          --subscription "$(subscription_id)"
-
         az network firewall create \
           --resource-group "$(RUN_ID)" \
           --name "large-scale-firewall" \
@@ -243,13 +236,28 @@ jobs:
           --max-capacity 45 \
           --subscription "$(subscription_id)"
 
-        az network firewall ip-config create \
-          --resource-group "$(RUN_ID)" \
-          --firewall-name "large-scale-firewall" \
-          --name "large-scale-firewall-ipconfig" \
-          --public-ip-address "large-scale-firewall-pip" \
-          --vnet-name "large-scale-net" \
-          --subscription "$(subscription_id)"
+        for ((index = 1; index <= 10; index++)); do
+          vnet_args=()
+          if ((index == 1)); then
+            # Only the first IP configuration can specify --vnet-name; Azure Firewall rejects multiple subnet references.
+            vnet_args=(--vnet-name "large-scale-net")
+          fi
+
+          az network public-ip create \
+            --resource-group "$(RUN_ID)" \
+            --name "large-scale-firewall-pip-$index" \
+            --sku Standard \
+            --location "$(location)" \
+            --subscription "$(subscription_id)"
+
+          az network firewall ip-config create \
+            --resource-group "$(RUN_ID)" \
+            --firewall-name "large-scale-firewall" \
+            --name "large-scale-firewall-ipconfig-$index" \
+            --public-ip-address "large-scale-firewall-pip-$index" \
+            "${vnet_args[@]}" \
+            --subscription "$(subscription_id)"
+        done
 
         FIREWALL_PRIVATE_IP=$(az network firewall show \
           --resource-group "$(RUN_ID)" \

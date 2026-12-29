@@ -220,7 +220,8 @@ output = ap.Pipeline {
                     "nodes",
                     "$(Pipeline.Workspace)/s/kcl/ccp_team/large_scale_cluster_benchmarking/manifests/firewall-policy.json",
                     minCapacity="45",
-                    maxCapacity="45"
+                    maxCapacity="45",
+                    publicIpCount = 10
                 ),
                 azure.CreateJumpbox(
                     SERVICE_CONNECTION,
