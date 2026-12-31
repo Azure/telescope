@@ -35,7 +35,7 @@ class LivePlanTests(unittest.TestCase):
                    maxAvailableQuota=100, dependencyDueDate="2030-01-01")
         self.request, _ = board.parse_test_block(board.MARKER + json.dumps(raw))
         self.policy = dict(subscriptions={SUB: REGIONS[::-1]}, tenant=TENANT,
-                           targets=[TARGET], controls=[CONTROL], systems=[SYSTEM],
+                           controls=[CONTROL], systems=[SYSTEM],
                            version="1.34.2", maxCores=224, unrelated=True)
         self.account = dict(id=SUB, tenantId=TENANT, state="Enabled")
         self.versions = dict(values=[dict(version="1.34", isPreview=False,
@@ -54,8 +54,7 @@ class LivePlanTests(unittest.TestCase):
     def select(self, family="Eav7"):
         return live_plan.select(self.az, self.request, family, self.policy)
 
-    def test_order_and_smallest_approved(self):
-        self.policy["targets"].insert(0, "Standard_E4as_v7")
+    def test_order_and_smallest_matching_catalog_size(self):
         self.catalog.insert(0, vm("Standard_E4as_v7", 4, "e"))
         plan = self.select()
         self.assertEqual([plan[k] for k in ("region", "target", "system", "control", "arch")],
@@ -64,8 +63,7 @@ class LivePlanTests(unittest.TestCase):
 
     def test_exact_exception(self):
         self.assertRaises(ValueError, self.select, "Fadv7")
-        self.policy["targets"] = ["Standard_F2ad_v7", "Standard_F2ads_v7"]
-        self.catalog.extend(vm(n, 2, "e") for n in self.policy["targets"])
+        self.catalog.extend(vm(n, 2, "e") for n in ("Standard_F2ad_v7", "Standard_F2ads_v7"))
         self.assertEqual(self.select("fADV7")["target"], "Standard_F2ads_v7")
 
     def test_all_regions_must_be_authorized(self):
@@ -135,7 +133,6 @@ class LivePlanTests(unittest.TestCase):
 
     def test_control_cannot_be_target(self):
         self.request["skuFamilies"] = ["Dsv5"]
-        self.policy["targets"] = [CONTROL]
         self.usage[-1]["limit"] = 224
         self.assertRaises(ValueError, self.select, "Dsv5")
 

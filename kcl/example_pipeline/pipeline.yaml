@@ -56,12 +56,23 @@ jobs:
       BOARDS_REVIEWER_ID: ${{ parameters.boardsReviewerId }}
       CONFIGURED_BOARDS_REVIEWER_ID: $(AKS_VM_BOARDS_REVIEWER_ID)
       DRY_RUN: ${{ parameters.dryRun }}
-      AKS_SKU_POLICY: $(AKS_VM_SKU_POLICY)
+      AKS_QUERY_SCOPE: e661f25c-8206-4470-81c5-b00eeb346635
+      AKS_VERSION: '1.35.0'
+      AKS_SYSTEM_SKUS: Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5
+      AKS_CONTROL_SKUS: Standard_D2s_v5 Standard_D4s_v5 Standard_D8s_v5 Standard_D16s_v5 Standard_D32s_v5 Standard_D64s_v5 Standard_D2as_v5 Standard_D4as_v5 Standard_D8as_v5 Standard_D16as_v5 Standard_D32as_v5 Standard_D64as_v5 Standard_D2ps_v5 Standard_D4ps_v5 Standard_D8ps_v5 Standard_D16ps_v5 Standard_D32ps_v5 Standard_D64ps_v5
+      AKS_VM_PROBE_X64: $(AKS_VM_PROBE_X64)
+      AKS_VM_PROBE_ARM64: $(AKS_VM_PROBE_ARM64)
+      AKS_VM_LIVE: $(AKS_VM_LIVE)
+      AKS_VM_ALLOWED_SCOPES: $(AKS_VM_ALLOWED_SCOPES)
+      AKS_VM_MAX_CORES: $(AKS_VM_MAX_CORES)
+      AKS_VM_ADMIN_GROUP: $(AKS_VM_ADMIN_GROUP)
+      AKS_VM_TENANT: $(AKS_VM_TENANT)
+      AKS_VM_LOCK_ACCOUNT: $(AKS_VM_LOCK_ACCOUNT)
       AKS_SKU_EVIDENCE: $(Agent.TempDirectory)/sku-$(System.JobId)
       POST_NOTIFICATIONS: ${{ parameters.postBoardsNotifications }}
   - task: PublishPipelineArtifact@1
     inputs:
       targetPath: $(Agent.TempDirectory)/sku-$(System.JobId)
       artifact: sku-$(System.JobId)
-    condition: and(always(), eq('${{ parameters.dryRun }}', 'False'))
+    condition: and(always(), eq('${{ parameters.dryRun }}', 'False'), eq(variables['SkuEvidenceReady'], 'true'))
     displayName: Retain private AKS evidence

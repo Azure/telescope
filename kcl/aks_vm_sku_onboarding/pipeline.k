@@ -3,12 +3,19 @@ import azure_pipelines.ap.jobs.job
 import azure_pipelines.ap.steps
 import lib.const
 
+QUERY_ID = "e661f25c-8206-4470-81c5-b00eeb346635"
+KUBERNETES_VERSION = "1.35.0"
+SYSTEM_SKUS = "Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5"
+CONTROL_SKUS = " ".join(["Standard_D${n}${series}_v5" for series in ["s", "as", "ps"] for n in [2, 4, 8, 16, 32, 64]])
+PROBE_X64 = "$(AKS_VM_PROBE_X64)"
+PROBE_ARM64 = "$(AKS_VM_PROBE_ARM64)"
+
 output = ap.Pipeline {
     parameters = [
         ap.Parameter {
             name = "adoQueryId"
             type = "string"
-            default = "e661f25c-8206-4470-81c5-b00eeb346635"
+            default = QUERY_ID
         },
         # A configured pipeline variable supplies this when the parameter is empty.
         ap.Parameter {
@@ -80,14 +87,25 @@ exec python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py "$operation" \\
                 BOARDS_REVIEWER_ID = "\${{ parameters.boardsReviewerId }}"
                 CONFIGURED_BOARDS_REVIEWER_ID = "$(AKS_VM_BOARDS_REVIEWER_ID)"
                 DRY_RUN = "\${{ parameters.dryRun }}"
-                AKS_SKU_POLICY = "$(AKS_VM_SKU_POLICY)"
+                AKS_QUERY_SCOPE = QUERY_ID
+                AKS_VERSION = KUBERNETES_VERSION
+                AKS_SYSTEM_SKUS = SYSTEM_SKUS
+                AKS_CONTROL_SKUS = CONTROL_SKUS
+                AKS_VM_PROBE_X64 = PROBE_X64
+                AKS_VM_PROBE_ARM64 = PROBE_ARM64
+                AKS_VM_LIVE = "$(AKS_VM_LIVE)"
+                AKS_VM_ALLOWED_SCOPES = "$(AKS_VM_ALLOWED_SCOPES)"
+                AKS_VM_MAX_CORES = "$(AKS_VM_MAX_CORES)"
+                AKS_VM_ADMIN_GROUP = "$(AKS_VM_ADMIN_GROUP)"
+                AKS_VM_TENANT = "$(AKS_VM_TENANT)"
+                AKS_VM_LOCK_ACCOUNT = "$(AKS_VM_LOCK_ACCOUNT)"
                 AKS_SKU_EVIDENCE = "$(Agent.TempDirectory)/sku-$(System.JobId)"
                 POST_NOTIFICATIONS = "\${{ parameters.postBoardsNotifications }}"
             }
         }, steps.Task {
             task = "PublishPipelineArtifact@1"
             displayName = "Retain private AKS evidence"
-            condition = "and(always(), eq('\${{ parameters.dryRun }}', 'False'))"
+            condition = "and(always(), eq('\${{ parameters.dryRun }}', 'False'), eq(variables['SkuEvidenceReady'], 'true'))"
             inputs = {
                 targetPath = "$(Agent.TempDirectory)/sku-$(System.JobId)"
                 artifact = "sku-$(System.JobId)"

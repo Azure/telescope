@@ -41,6 +41,8 @@ def main():
         import campaign
         try:
             campaign.run(args.query_id, args.reviewer_id)
+        except campaign.ConfigurationError as exc:
+            parser.exit(1, f"Live campaign configuration: {exc}\n")
         except campaign.ERRORS as exc:
             parser.exit(1, f"Live campaign stopped: {type(exc).__name__}\n")
     elif args.command == "inspect-query":

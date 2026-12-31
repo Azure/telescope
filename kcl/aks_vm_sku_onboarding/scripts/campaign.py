@@ -24,6 +24,61 @@ ERRORS = (ValueError, RuntimeError, KeyError, TypeError, OSError, subprocess.Sub
 STOP = Event()
 
 
+class ConfigurationError(ValueError):
+    """Safe to display: never include a variable value."""
+
+
+def settings(query, reviewer, env):
+    def value(key):
+        text = env.get(key, "").strip()
+        return "" if "$(" in text else text
+
+    def guid(key):
+        try:
+            return board.guid(value(key))
+        except ValueError as exc:
+            raise ConfigurationError(f"Expected a GUID for {key}") from exc
+
+    required = ("AKS_VM_LIVE", "AKS_VM_ALLOWED_SCOPES", "AKS_VM_MAX_CORES",
+                "AKS_VM_ADMIN_GROUP", "AKS_VM_TENANT", "AKS_VM_LOCK_ACCOUNT",
+                "AKS_VERSION", "AKS_SYSTEM_SKUS", "AKS_CONTROL_SKUS", "AKS_QUERY_SCOPE")
+    missing = [key for key in required if not value(key)]
+    images = {arch: value("AKS_VM_PROBE_" + arch.upper()) for arch in ("x64", "arm64")
+              if value("AKS_VM_PROBE_" + arch.upper())}
+    if not images:
+        missing.append("AKS_VM_PROBE_X64 or AKS_VM_PROBE_ARM64")
+    if missing:
+        raise ConfigurationError("Missing live settings: " + ", ".join(missing))
+    if value("AKS_VM_LIVE").lower() != "true":
+        raise ConfigurationError("Live allocation disabled by AKS_VM_LIVE")
+    if board.guid(query) != guid("AKS_QUERY_SCOPE"):
+        raise ConfigurationError("Live adoQueryId must match the KCL query")
+    if value("CONFIGURED_BOARDS_REVIEWER_ID") and board.guid(reviewer) != guid("CONFIGURED_BOARDS_REVIEWER_ID"):
+        raise ConfigurationError("Reviewer differs from AKS_VM_BOARDS_REVIEWER_ID")
+    scopes = {}
+    for entry in value("AKS_VM_ALLOWED_SCOPES").split():
+        sub, _, region = entry.partition(":")
+        try:
+            sub = board.guid(sub)
+        except ValueError as exc:
+            raise ConfigurationError("Invalid subscription in AKS_VM_ALLOWED_SCOPES") from exc
+        if not re.fullmatch("[a-z][a-z0-9]*", region):
+            raise ConfigurationError("Expected subscription:region in AKS_VM_ALLOWED_SCOPES")
+        scopes.setdefault(sub, []).append(region)
+    if not re.fullmatch("[1-9][0-9]{0,8}", value("AKS_VM_MAX_CORES")):
+        raise ConfigurationError("AKS_VM_MAX_CORES must be a positive integer")
+    if not re.fullmatch("[a-z0-9]{3,24}", value("AKS_VM_LOCK_ACCOUNT")):
+        raise ConfigurationError("Invalid AKS_VM_LOCK_ACCOUNT")
+    for arch, image in images.items():
+        if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}", image):
+            raise ConfigurationError(f"Expected a pinned image for AKS_VM_PROBE_{arch.upper()}")
+    return dict(subscriptions=scopes, tenant=guid("AKS_VM_TENANT"),
+                adminGroup=guid("AKS_VM_ADMIN_GROUP"), maxCores=int(value("AKS_VM_MAX_CORES")),
+                lockAccount=value("AKS_VM_LOCK_ACCOUNT"), images=images,
+                systems=value("AKS_SYSTEM_SKUS").split(), controls=value("AKS_CONTROL_SKUS").split(),
+                version=value("AKS_VERSION"))
+
+
 def command(args, deadline, stdin=None, cleanup=False):
     def remaining():
         if not cleanup and STOP.is_set():
@@ -99,9 +154,9 @@ class Arm:
         self.sub, self.region, self.size = plan["subscription"], plan["region"], plan[role]
         self.system, self.arch, self.version = plan["system"], plan["arch"], plan["version"]
         self.admin_group, self.tenant = board.guid(policy["adminGroup"]), plan["tenant"]
+        if self.arch not in policy["images"]:
+            raise ConfigurationError(f"Missing AKS_VM_PROBE_{self.arch.upper()}")
         self.image = policy["images"][self.arch]
-        if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}", self.image):
-            raise ValueError("expected approved digest")
         uid = uuid4()
         self.run, self.cluster = str(uid), "probe-" + uid.hex[:16]
         self.rg = "sku-probe-" + self.run
@@ -260,16 +315,16 @@ def family_run(item, reviewer, rev, request, family, policy, lease, evidence, cu
 def run(query, reviewer):
     os.umask(0o077)
     os.environ["AZURE_EXTENSION_USE_DYNAMIC_INSTALL"] = "no"
-    policy = json.loads(os.environ.pop("AKS_SKU_POLICY"), object_pairs_hook=board.unique_object)
+    policy = settings(query, reviewer, os.environ)
     reviewer = board.verify_reviewer(reviewer)
-    if (policy["enabled"] is not True or board.guid(policy["query"]) != board.guid(query)
-            or board.guid(policy["reviewer"]) != reviewer
-            or not all(shutil.which(tool) for tool in ("kubectl", "kubelogin", "ssh-keygen"))):
-        raise ValueError("live execution not configured")
+    for tool in ("kubectl", "kubelogin", "ssh-keygen"):
+        if not shutil.which(tool):
+            raise ConfigurationError(f"Agent missing {tool}")
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: STOP.set())
     evidence = Path(os.environ["AKS_SKU_EVIDENCE"])
     evidence.mkdir(mode=0o700)
+    print("##vso[task.setvariable variable=SkuEvidenceReady]true", flush=True)
     cutoff = time.monotonic() + 21 * 3600
     failed = False
     with Lease(policy) as lease:
@@ -285,6 +340,8 @@ def run(query, reviewer):
                     raise InterruptedError("campaign stopped")
                 try:
                     family_run(item, reviewer, rev, request, family, policy, lease, evidence, cutoff)
+                except ConfigurationError:
+                    raise
                 except ERRORS as exc:
                     failed = True
                     print(json.dumps(dict(item=item, family=family, error=type(exc).__name__,

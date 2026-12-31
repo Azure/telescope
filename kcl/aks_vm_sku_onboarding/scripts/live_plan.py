@@ -1,4 +1,4 @@
-"""Read-only paired preflight. Protected role lists attest AKS/Linux eligibility."""
+"""Read-only paired preflight. Compute availability alone does not prove AKS support."""
 
 import math
 import re
@@ -49,14 +49,14 @@ def _supported(az, region, version):
                for row in _rows(data.get("orchestrators"), "AKS orchestrators"))
 
 
-def _catalog(az, region, approved):
+def _catalog(az, region, approved, family):
     data = az("vm", "list-skus", "--location", region, "--all",
               "--resource-type", "virtualMachines")
     result = {}
     seen = set()
     for row in _rows(data, "SKU catalog"):
         name = row.get("name")
-        if name not in approved:
+        if name not in approved and not sku.derive_target_candidates(family, [row]):
             continue
         _require(name not in seen, "duplicate SKU")
         seen.add(name)
@@ -101,10 +101,9 @@ def _usage(az, region):
 def _regional(az, request, family, region, policy):
     if not _supported(az, region, policy["version"]):
         return None
-    approved = set(policy["targets"] + policy["systems"] + policy["controls"])
-    catalog = _catalog(az, region, approved)
-    targets = sku.derive_target_candidates(
-        family, [catalog[n] for n in policy["targets"] if n in catalog])
+    approved = set(policy["systems"] + policy["controls"])
+    catalog = _catalog(az, region, approved, family)
+    targets = sku.derive_target_candidates(family, catalog.values())
     if not targets:
         return None
     _require(len({(r["arch"], r["quotaFamily"]) for r in targets}) == 1,
@@ -145,7 +144,7 @@ def select(az, request, family, policy):
     allowed = subscriptions.get(request["subscription"])
     _require(isinstance(allowed, list) and all(r in allowed for r in request["regions"]),
              "unapproved subscription or region")
-    for role in ("systems", "controls", "targets"):
+    for role in ("systems", "controls"):
         names = policy.get(role)
         _require(isinstance(names, list) and names
                  and all(isinstance(n, str) and n.startswith("Standard_") for n in names)
@@ -171,7 +170,7 @@ def recheck(az, request, plan):
              and plan["family"].lower() in {f.lower() for f in request["skuFamilies"]},
              "plan outside request")
     _scope(az, request, plan["tenant"])
-    pinned = dict(targets=[plan["target"]], systems=[plan["system"]],
+    pinned = dict(systems=[plan["system"]],
                   controls=[plan["control"]], tenant=plan["tenant"],
                   version=plan["version"], maxCores=plan["maxCores"])
     fresh = _regional(az, request, plan["family"], plan["region"], pinned)

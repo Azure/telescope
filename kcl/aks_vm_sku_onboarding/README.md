@@ -66,22 +66,28 @@ allocators to use the same existing blob `aks-sku-locks/campaign`. Grant the
 connection lease access, subscription-wide inventory, AKS lifecycle, Boards
 and non-admin kubeconfig access. Confirm Entra group authorization and that
 the Linux agent has az, kubectl, kubelogin, ssh-keygen and Python 3.11+.
-Set `AKS_VM_SKU_POLICY` as protected JSON, **not** work-item content:
+Each item's `AKS-SKU-TEST` block supplies `subscription`, `region` or ordered
+`regions`, `skuFamilies`, `dependencyDueDate`, `maxAvailableQuota` and optional
+`scheduledWindow`. The planner resolves the smallest matching unrestricted
+size in the regional Compute catalog. No per-SKU variable is needed. Compute
+availability does not guarantee AKS acceptance. `pipeline.k` defines the live
+query, Kubernetes patch, system sizes, control candidates and image references.
+Use a patch supported in the requested regions. The protected image references
+must resolve to approved architecture-specific Python images.
 
-```json
-{
-  "enabled": false, "query": "<saved-query-guid>", "reviewer": "<reviewer-guid>",
-  "tenant": "<tenant-guid>", "adminGroup": "<approved-group-guid>",
-  "lockAccount": "<storage-account>", "subscriptions": {"<subscription-guid>": ["westus2"]},
-  "targets": ["Standard_E2s_v5"], "systems": ["Standard_D4s_v5"],
-  "controls": ["Standard_D2s_v5"], "version": "1.35.0", "maxCores": 224,
-  "images": {"x64": "<registry>/python@sha256:<64-hex-characters>"}
-}
-```
+Set these protected ADO variables once per environment (not queue-time inputs):
 
-Replace examples with approved AKS-compatible sizes, architecture-specific
-Python image digests and regional patch versions. Only set `enabled` to true
-after review. Restrict the first campaign to one approved item. Allow up to
+| Variable | Value |
+| --- | --- |
+| `AKS_VM_ALLOWED_SCOPES` | Space-separated `<subscription-guid>:<region>` pairs. All requested alternatives must be authorized. |
+| `AKS_VM_MAX_CORES` | Positive combined peak vCPU cap including both system pools. |
+| `AKS_VM_TENANT` | Expected Azure tenant GUID. |
+| `AKS_VM_ADMIN_GROUP` | Approved Entra group object GUID. |
+| `AKS_VM_LOCK_ACCOUNT` | Storage account containing the shared lease blob. |
+| `AKS_VM_PROBE_X64` / `AKS_VM_PROBE_ARM64` | Set each needed architecture to `<registry>/python@sha256:<64 lowercase hex digits>`. |
+| `AKS_VM_LIVE` | Set `true` only after review. Live execution also requires `dryRun=false`. |
+
+Restrict the first campaign to one approved item. Allow up to
 100 probe nodes plus six system nodes. The pipeline publishes per-arm JSONL
 receipts, not a qualification verdict. Confirm artifact permissions and retention.
 On agent loss or uncertain writes the infinite lease may remain held. Inspect
