@@ -28,10 +28,10 @@ jobs:
       - run: terraform init -backend=false -input=false
       - run: terraform test
 
-      - name: Run integration tests with mocked Azure providers
+      - name: Run configuration regression tests with mocked Azure providers
         if: matrix.cloud == 'azure'
         run: |
-          check_scenario() {
+          run_regression_test() {
             local scenario="$GITHUB_WORKSPACE/scenarios/perf-eval/$1" input="$2" test="$3"
             local json
             json=$(jq -c '. + {creation_time: (now | todateiso8601)}' "$scenario/terraform-test-inputs/$input.json")
@@ -41,6 +41,6 @@ jobs:
               -var="json_input=$json"
           }
 
-          check_scenario cas-c2n200p200np4 azure cas
-          check_scenario k8s-os-disk azure k8s_os_disk
-          check_scenario ccp-provisioning azure-H2 ccp_provisioning
+          run_regression_test cas-c2n200p200np4 azure cas
+          run_regression_test k8s-os-disk azure k8s_os_disk
+          run_regression_test ccp-provisioning azure-H2 ccp_provisioning
