@@ -1,6 +1,7 @@
 import azure_pipelines.ap.steps
 import lib.const
 
+# publicIpCount is the total number of public IPs, including the first subnet-associated configuration.
 SetupFirewallForSubnet = lambda \
     subscription: str, \
     resourceGroup: str, \
@@ -11,19 +12,14 @@ SetupFirewallForSubnet = lambda \
     policyPath: str = "", \
     minCapacity: str = "", \
     maxCapacity: str = "", \
+    publicIpCount: int = 1, \
     serviceConnection: str = const.DEFAULT_SERVICE_CONNECTION \
     -> steps.Step {
+    assert 1 <= publicIpCount <= 250, "publicIpCount must be between 1 and 250"
     minCapacityArg = "  --min-capacity ${minCapacity} \\\n" if minCapacity else ""
     maxCapacityArg = "  --max-capacity ${maxCapacity} \\\n" if maxCapacity else ""
     script = """
 az extension add --name azure-firewall
-
-az network public-ip create \\
-  --resource-group "${resourceGroup}" \\
-  --name "${name}-pip" \\
-  --sku Standard \\
-  --location "${location}" \\
-  --subscription "${subscription}"
 
 az network firewall create \\
   --resource-group "${resourceGroup}" \\
@@ -32,13 +28,28 @@ az network firewall create \\
   --enable-dns-proxy true \\
 ${minCapacityArg}${maxCapacityArg}  --subscription "${subscription}"
 
-az network firewall ip-config create \\
-  --resource-group "${resourceGroup}" \\
-  --firewall-name "${name}" \\
-  --name "${name}-ipconfig" \\
-  --public-ip-address "${name}-pip" \\
-  --vnet-name "${vnetName}" \\
-  --subscription "${subscription}"
+for ((index = 1; index <= ${publicIpCount}; index++)); do
+  vnet_args=()
+  if ((index == 1)); then
+    # Only the first IP configuration can specify --vnet-name; Azure Firewall rejects multiple subnet references.
+    vnet_args=(--vnet-name "${vnetName}")
+  fi
+
+  az network public-ip create \\
+    --resource-group "${resourceGroup}" \\
+    --name "${name}-pip-$index" \\
+    --sku Standard \\
+    --location "${location}" \\
+    --subscription "${subscription}"
+
+  az network firewall ip-config create \\
+    --resource-group "${resourceGroup}" \\
+    --firewall-name "${name}" \\
+    --name "${name}-ipconfig-$index" \\
+    --public-ip-address "${name}-pip-$index" \\
+    "\${vnet_args[@]}" \\
+    --subscription "${subscription}"
+done
 
 FIREWALL_PRIVATE_IP=$(az network firewall show \\
   --resource-group "${resourceGroup}" \\
