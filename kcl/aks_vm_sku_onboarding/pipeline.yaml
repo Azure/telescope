@@ -1,0 +1,67 @@
+pool:
+  name: AKS-Telescope-Airlock
+trigger: none
+parameters:
+- name: adoQueryId
+  type: string
+  default: e661f25c-8206-4470-81c5-b00eeb346635
+- name: boardsReviewerId
+  type: string
+  default: ''
+- name: dryRun
+  type: boolean
+  default: true
+- name: postBoardsNotifications
+  type: boolean
+  default: false
+pr: none
+schedules:
+- cron: '0 0 * * *'
+  displayName: Daily 00:00 UTC read-only discovery
+  branches:
+    include:
+    - allenwen/aks-vm-sku-onboarding-v2
+  always: true
+jobs:
+- job: Onboarding
+  displayName: Discover and exercise AKS SKU families
+  timeoutInMinutes: 1440
+  cancelTimeoutInMinutes: 120
+  steps:
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: Azure-for-Telescope-internal
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        case "$DRY_RUN" in
+          True|true) operation=inspect-query ;;
+          False|false) operation=run-query ;;
+          *) exit 2 ;;
+        esac
+        if [[ "$POST_NOTIFICATIONS" != "False" && "$POST_NOTIFICATIONS" != "false" ]]; then
+          echo "Boards notifications are not implemented." >&2
+          exit 2
+        fi
+        if [[ -z "$BOARDS_REVIEWER_ID" ]]; then
+          BOARDS_REVIEWER_ID="$CONFIGURED_BOARDS_REVIEWER_ID"
+        fi
+        cd "$(Build.SourcesDirectory)"
+        exec python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py "$operation" \
+          --query-id "$ADO_QUERY_ID" --reviewer-id "$BOARDS_REVIEWER_ID"
+    displayName: Inspect Boards or run three paired AKS rounds and cleanup
+    env:
+      ADO_QUERY_ID: ${{ parameters.adoQueryId }}
+      BOARDS_REVIEWER_ID: ${{ parameters.boardsReviewerId }}
+      CONFIGURED_BOARDS_REVIEWER_ID: $(AKS_VM_BOARDS_REVIEWER_ID)
+      DRY_RUN: ${{ parameters.dryRun }}
+      AKS_SKU_POLICY: $(AKS_VM_SKU_POLICY)
+      AKS_SKU_EVIDENCE: $(Agent.TempDirectory)/sku-$(System.JobId)
+      POST_NOTIFICATIONS: ${{ parameters.postBoardsNotifications }}
+  - task: PublishPipelineArtifact@1
+    inputs:
+      targetPath: $(Agent.TempDirectory)/sku-$(System.JobId)
+      artifact: sku-$(System.JobId)
+    condition: and(always(), eq('${{ parameters.dryRun }}', 'False'))
+    displayName: Retain private AKS evidence
