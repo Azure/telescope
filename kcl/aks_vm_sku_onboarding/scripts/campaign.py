@@ -285,7 +285,7 @@ def run(query, reviewer):
     os.environ["AZURE_EXTENSION_USE_DYNAMIC_INSTALL"] = "no"
     policy = settings(query, reviewer, os.environ)
     policy["tenant"] = connection_tenant()
-    reviewer = board.verify_reviewer(reviewer)
+    reviewer = board.guid(reviewer)
     for tool in ("kubectl", "kubelogin", "ssh-keygen"):
         if not shutil.which(tool):
             raise ConfigurationError(f"Agent missing {tool}")
@@ -296,7 +296,7 @@ def run(query, reviewer):
     print("##vso[task.setvariable variable=SkuEvidenceReady]true", flush=True)
     cutoff = time.monotonic() + 21 * 3600
     failed = False
-    rows = board.inspect_query(query, reviewer)["items"]
+    rows = board.inspect_query(query, reviewer)["items"]  # Verifies the Boards reader before discovery.
     for row in rows:
         if row.get("reason") == "SubscriptionMismatch":
             raise ConfigurationError(f"Work item {row['item']}: subscription mismatch")

@@ -160,11 +160,38 @@ class IntakeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 board.item_snapshot(17)
 
+    @patch("board.time.sleep")
+    def test_boards_throttle_recovers(self, sleep):
+        error = subprocess.CalledProcessError(1, "az", stderr="429 Too Many Requests\nRetry-After: 12")
+        success = subprocess.CompletedProcess("az", 0, stdout='{"ok":true}')
+        with patch.object(subprocess, "run", side_effect=[error, success]) as run:
+            self.assertEqual(board.az_rest(board.ORG), {"ok": True})
+        sleep.assert_called_once_with(12)
+        self.assertEqual(run.call_count, 2)
+
+    @patch("board.time.sleep")
+    def test_boards_throttle_bounded(self, sleep):
+        error = subprocess.CalledProcessError(1, "az", stderr="ERROR: Too Many Requests")
+        with patch.object(subprocess, "run", side_effect=error) as run:
+            with self.assertRaisesRegex(board.BoardsError, "429.*4 attempts"):
+                board.verify_reviewer(ident(2))
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [5, 10, 20])
+
+    @patch("board.time.sleep")
+    def test_boards_long_retry_after_does_not_retry_early(self, sleep):
+        error = subprocess.CalledProcessError(1, "az", stderr="429 Retry-After: 120")
+        with patch.object(subprocess, "run", side_effect=error):
+            with self.assertRaisesRegex(board.BoardsError, "deadline"):
+                board.verify_reviewer(ident(2))
+        sleep.assert_not_called()
+
     def test_boards_error_hides_response(self):
         error = subprocess.CalledProcessError(1, "az", stderr="Forbidden: TF400813 private detail")
-        with patch.object(subprocess, "run", side_effect=error):
+        with patch.object(subprocess, "run", side_effect=error) as run:
             with self.assertRaisesRegex(board.BoardsError, "connectionData.*FORBIDDEN") as caught:
                 board.verify_reviewer(ident(2))
+            run.assert_called_once()
             self.assertNotIn("private detail", str(caught.exception))
 
     def test_pinned_reader_keeps_human_reviewer(self):

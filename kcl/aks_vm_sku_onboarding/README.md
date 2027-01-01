@@ -19,6 +19,9 @@ principal, set protected, non-queue-time `AKS_VM_BOARDS_READER_ID` to its
 not its Entra client ID. The principal needs access to msazure, the shared
 query, work items and comments in CloudNativeCompute. Copy personal queries
 to Shared Queries, replace `@Me` with the intended assignee and use the new ID.
+Throttled Boards GETs retry up to three times (5, 10, 20 seconds) within
+the original 90-second read budget. Longer numeric Retry-After hints from
+the CLI take precedence. Authorization failures are not retried.
 
 The read-only `inspect-query` operation executes the saved query, reads each
 item and comment history, and returns candidate, blocked or skipped statuses.

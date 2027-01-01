@@ -5,6 +5,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import time
 from datetime import date, datetime, timezone
 from urllib.parse import quote
 from uuid import UUID
@@ -41,6 +43,30 @@ class BoardsError(ValueError):
     """Safe CLI diagnostic without request URLs, response bodies or credentials."""
 
 
+def _boards_get(command, env, operation):
+    deadline = time.monotonic() + 90
+    for delay in (5, 10, 20, None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise BoardsError(f"Boards {operation} timed out")
+        try:
+            return subprocess.run(command, capture_output=True, text=True, timeout=remaining,
+                                  check=True, env=env)
+        except subprocess.CalledProcessError as exc:
+            error = exc.stderr or ""
+            if not re.search(r"\b(?:429|Too Many Requests|TooManyRequests)\b", error, re.I):
+                raise
+            if delay is None:
+                raise BoardsError(f"Boards {operation} throttled (429) after 4 attempts") from None
+            hint = re.search(r"""Retry-After["']?\s*[:=]\s*["']?(\d{1,9})\b""", error, re.I)
+            if hint:
+                delay = max(delay, int(hint[1]))
+            if time.monotonic() + delay >= deadline:
+                raise BoardsError(f"Boards {operation} throttled (429): retry exceeds read deadline") from None
+            print(f"Boards {operation} throttled (429); retrying in {delay}s", file=sys.stderr, flush=True)
+            time.sleep(delay)
+
+
 def az_rest(url):
     command = [
         "az", "rest", "--method", "get", "--resource", AUDIENCE,
@@ -50,15 +76,18 @@ def az_rest(url):
     operation = ("identity (msazure connectionData)" if "/connectionData?" in url else
                  "saved query (use Shared Queries)" if "/wiql/" in url else "work item or comments")
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=True, env=env)
-        return json.loads(result.stdout, object_pairs_hook=unique_object)
+        result = _boards_get(command, env, operation)
+    except BoardsError:
+        raise
+    except subprocess.TimeoutExpired:
+        raise BoardsError(f"Boards {operation} timed out") from None
     except subprocess.CalledProcessError as exc:
-        code = re.search(r"\b(?:AADSTS\d+|TF\d+|VS\d+|401|403|404|429|Forbidden|Unauthorized)\b",
+        code = re.search(r"\b(?:AADSTS\d+|TF\d+|VS\d+|401|403|404|Forbidden|Unauthorized)\b",
                          exc.stderr or "", re.I)
         reason = code.group().upper() if code else f"az rest exit {exc.returncode}"
         raise BoardsError(f"Boards {operation} failed: {reason}. Check service connection access.") from None
-    except subprocess.TimeoutExpired:
-        raise BoardsError(f"Boards {operation} timed out") from None
+    try:
+        return json.loads(result.stdout, object_pairs_hook=unique_object)
     except ValueError:
         raise BoardsError(f"Boards {operation} returned invalid JSON") from None
 
