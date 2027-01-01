@@ -56,7 +56,6 @@ jobs:
       BOARDS_REVIEWER_ID: ${{ parameters.boardsReviewerId }}
       CONFIGURED_BOARDS_REVIEWER_ID: $(AKS_VM_BOARDS_REVIEWER_ID)
       DRY_RUN: ${{ parameters.dryRun }}
-      AKS_QUERY_SCOPE: e661f25c-8206-4470-81c5-b00eeb346635
       AKS_VERSION: '1.35.0'
       AKS_SYSTEM_SKUS: Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5
       AKS_CONTROL_SKUS: Standard_D2s_v5 Standard_D4s_v5 Standard_D8s_v5 Standard_D16s_v5 Standard_D32s_v5 Standard_D64s_v5 Standard_D2as_v5 Standard_D4as_v5 Standard_D8as_v5 Standard_D16as_v5 Standard_D32as_v5 Standard_D64as_v5 Standard_D2ps_v5 Standard_D4ps_v5 Standard_D8ps_v5 Standard_D16ps_v5 Standard_D32ps_v5 Standard_D64ps_v5

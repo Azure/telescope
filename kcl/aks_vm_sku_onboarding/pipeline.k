@@ -88,7 +88,6 @@ exec python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py "$operation" \\
                 BOARDS_REVIEWER_ID = "\${{ parameters.boardsReviewerId }}"
                 CONFIGURED_BOARDS_REVIEWER_ID = "$(AKS_VM_BOARDS_REVIEWER_ID)"
                 DRY_RUN = "\${{ parameters.dryRun }}"
-                AKS_QUERY_SCOPE = QUERY_ID
                 AKS_VERSION = KUBERNETES_VERSION
                 AKS_SYSTEM_SKUS = SYSTEM_SKUS
                 AKS_CONTROL_SKUS = CONTROL_SKUS

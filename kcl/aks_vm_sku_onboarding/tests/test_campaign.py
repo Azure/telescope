@@ -23,7 +23,7 @@ class CampaignTests(unittest.TestCase):
                          system="Standard_D4s_v5", arch="x64", tenant=str(uuid4()),
                          region="westus2", version="1.35.0")
         self.request = dict(subscription=self.sub, skuFamilies=["Esv5", "Esv6"])
-        self.env = dict(AKS_VM_PROBE_X64=self.policy["images"]["x64"], AKS_QUERY_SCOPE=self.policy["query"],
+        self.env = dict(AKS_VM_PROBE_X64=self.policy["images"]["x64"],
                         AKS_VERSION=self.plan["version"], AKS_SYSTEM_SKUS=self.plan["system"],
                         AKS_CONTROL_SKUS=self.plan["control"], AKS_SKU_EVIDENCE=str(self.root / "logs"))
         self.calls = []
@@ -88,9 +88,15 @@ class CampaignTests(unittest.TestCase):
             c.command.assert_not_called()
 
     def test_invalid_settings(self):
-        for key, bad in (("AKS_QUERY_SCOPE", "bad"), ("AKS_VM_PROBE_X64", "registry/python:latest")):
+        for key, bad in (("CONFIGURED_BOARDS_REVIEWER_ID", "bad"), ("AKS_VM_PROBE_X64", "registry/python:latest")):
             with self.subTest(key=key), self.assertRaisesRegex(c.ConfigurationError, key):
                 c.settings(self.policy["query"], self.policy["reviewer"], dict(self.env, **{key: bad}))
+
+    def test_invalid_query_fails_before_network(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            with self.assertRaisesRegex(c.ConfigurationError, "adoQueryId"):
+                c.run("bad", self.policy["reviewer"])
+            c.command.assert_not_called()
 
     def test_later_mismatch_stops_entire_batch_before_deployment(self):
         rows = [dict(item=17, status="candidate"),
@@ -116,8 +122,9 @@ class CampaignTests(unittest.TestCase):
         rows = [dict(item=17, status="candidate"), dict(item=22, status="skip")]
         with patch.dict(os.environ, self.env, clear=True), patch.object(c.shutil, "which", return_value="tool"), \
                 patch.object(c.board, "verify_reviewer", return_value=self.policy["reviewer"]), \
-                patch.object(c.board, "inspect_query", return_value=dict(items=rows)):
+                patch.object(c.board, "inspect_query", return_value=dict(items=rows)) as inspect:
             c.run(self.policy["query"], self.policy["reviewer"])
+            inspect.assert_called_once_with(self.policy["query"], self.policy["reviewer"])
 
     def test_query_dispatches_only_eligible_families(self):
         self.run_query()

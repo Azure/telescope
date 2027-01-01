@@ -39,7 +39,7 @@ def settings(query, reviewer, env):
         except ValueError as exc:
             raise ConfigurationError(f"Expected a GUID for {key}") from exc
 
-    required = ("AKS_VERSION", "AKS_SYSTEM_SKUS", "AKS_CONTROL_SKUS", "AKS_QUERY_SCOPE")
+    required = ("AKS_VERSION", "AKS_SYSTEM_SKUS", "AKS_CONTROL_SKUS")
     missing = [key for key in required if not value(key)]
     images = {arch: value("AKS_VM_PROBE_" + arch.upper()) for arch in ("x64", "arm64")
               if value("AKS_VM_PROBE_" + arch.upper())}
@@ -47,8 +47,10 @@ def settings(query, reviewer, env):
         missing.append("AKS_VM_PROBE_X64 or AKS_VM_PROBE_ARM64")
     if missing:
         raise ConfigurationError("Missing live settings: " + ", ".join(missing))
-    if board.guid(query) != guid("AKS_QUERY_SCOPE"):
-        raise ConfigurationError("Live adoQueryId must match the KCL query")
+    try:
+        board.guid(query)
+    except ValueError as exc:
+        raise ConfigurationError("Expected a saved query GUID for adoQueryId") from exc
     if value("CONFIGURED_BOARDS_REVIEWER_ID") and board.guid(reviewer) != guid("CONFIGURED_BOARDS_REVIEWER_ID"):
         raise ConfigurationError("Reviewer differs from AKS_VM_BOARDS_REVIEWER_ID")
     for arch, image in images.items():

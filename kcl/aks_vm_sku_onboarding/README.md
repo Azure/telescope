@@ -77,8 +77,10 @@ Each item's `AKS-SKU-TEST` block supplies `subscription`, `region` or ordered
 campaigns before deployment. Regions come from the item in preference order
 and must be valid Azure locations. The planner resolves the smallest matching unrestricted
 size in the regional Compute catalog. No per-SKU variable is needed. Compute
-availability does not guarantee AKS acceptance. `pipeline.k` defines the live
-query, Kubernetes patch, system sizes, control candidates and image references.
+availability does not guarantee AKS acceptance. Both modes use `adoQueryId`
+from the run. KCL supplies the default saved query, Kubernetes patch, system
+sizes, control candidates and image references. Preview the selected query
+with `dryRun=true` before allocating resources for its eligible items.
 Use a patch supported in the requested regions. The service connection's active
 Azure tenant must match each target subscription. KCL pins the x64 and arm64
 Linux manifests from the Python OCI index at
