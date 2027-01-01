@@ -4,10 +4,12 @@ import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
 
@@ -54,7 +56,10 @@ def _boards_get(command, env, operation):
                                   check=True, env=env)
         except subprocess.CalledProcessError as exc:
             error = exc.stderr or ""
-            if not re.search(r"\b(?:429|Too Many Requests|TooManyRequests)\b", error, re.I):
+            # CLI stderr may include HTML, timestamps and unrelated numeric IDs.
+            if not re.search(r"^(?:ERROR:\s*)?(?:\(?429\b|Too\s*Many\s*Requests\b)"
+                             r"|\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?: code)?)[:= ]+\s*429\b"
+                             r"|\b429\s+Too Many Requests\b", error.strip(), re.I | re.M):
                 raise
             if delay is None:
                 raise BoardsError(f"Boards {operation} throttled (429) after 4 attempts") from None
@@ -68,8 +73,15 @@ def _boards_get(command, env, operation):
 
 
 def az_rest(url):
+    cli = ["az"]
+    if os.name == "nt":
+        # Avoid cmd.exe splitting the comments URL at '&'.
+        launcher = shutil.which("az.cmd")
+        if not launcher or not (runtime := Path(launcher).parents[1] / "python.exe").is_file():
+            raise BoardsError("Windows Azure CLI runtime unavailable")
+        cli = [str(runtime), "-IBm", "azure.cli"]
     command = [
-        "az", "rest", "--method", "get", "--resource", AUDIENCE,
+        *cli, "rest", "--method", "get", "--resource", AUDIENCE,
         "--url", url, "--only-show-errors", "-o", "json",
     ]
     env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no")
@@ -82,9 +94,9 @@ def az_rest(url):
     except subprocess.TimeoutExpired:
         raise BoardsError(f"Boards {operation} timed out") from None
     except subprocess.CalledProcessError as exc:
-        code = re.search(r"\b(?:AADSTS\d+|TF\d+|VS\d+|401|403|404|Forbidden|Unauthorized)\b",
-                         exc.stderr or "", re.I)
-        reason = code.group().upper() if code else f"az rest exit {exc.returncode}"
+        codes = re.findall(r"\b(?:AADSTS\d+|TF\d+|VS\d+|401|403|404|Forbidden|Unauthorized)\b",
+                           exc.stderr or "", re.I)
+        reason = " ".join(dict.fromkeys(c.upper() for c in codes[:3])) or f"az rest exit {exc.returncode}"
         raise BoardsError(f"Boards {operation} failed: {reason}. Check service connection access.") from None
     try:
         return json.loads(result.stdout, object_pairs_hook=unique_object)
@@ -239,7 +251,7 @@ def item_snapshot(item_id):
     return item, comments
 
 
-def classify(item, comments, reviewer_id, now=None):
+def classify(item, comments, reviewer_id, now=None, *, manual_test=False):
     reviewer_id = guid(reviewer_id)
     if not isinstance(item, dict) or not isinstance(comments, list):
         raise ValueError("invalid intake snapshot")
@@ -251,9 +263,10 @@ def classify(item, comments, reviewer_id, now=None):
     state = fields.get("System.State")
     if not isinstance(tags, str) or not isinstance(state, str):
         raise ValueError("missing item state or tags")
+    required_tag = "aks-vm-sku-test" if manual_test else "aksvmonboarding"
     if (fields.get("System.TeamProject") != "CloudNativeCompute"
             or fields.get("System.WorkItemType") != "Feature"
-            or "aksvmonboarding" not in {tag.strip().casefold() for tag in tags.split(";")}):
+            or required_tag not in {tag.strip().casefold() for tag in tags.split(";")}):
         return {"item": item_id, "status": "skip"}
     if state.strip().casefold() in {"closed", "removed", "canceled", "cancelled", "done", "resolved"}:
         return {"item": item_id, "status": "skip"}
@@ -292,6 +305,45 @@ def classify(item, comments, reviewer_id, now=None):
     if request["subscription"] != ONBOARDING_SUBSCRIPTION:
         return {"item": item_id, "status": "blocked", "reason": "SubscriptionMismatch"}
     return {"item": item_id, "status": status, "due": request["dependencyDueDate"]}
+
+
+def manual_preview(query_id, reviewer_id, item_id):
+    reviewer_id = guid(reviewer_id)
+    if os.environ.get("AKS_VM_BOARDS_READER_ID", "").strip() not in ("", reviewer_id):
+        raise BoardsError("Manual preview requires the reviewer's own Azure CLI login")
+    verify_reviewer(reviewer_id)
+    if item_id not in saved_query(query_id):
+        raise BoardsError("Selected item is not in the saved query")
+    item, comments = item_snapshot(item_id)
+    result = classify(item, comments, reviewer_id, manual_test=True)
+    if result["status"] != "candidate":
+        raise BoardsError(f"Manual item {item_id} is not eligible: {result['status']}")
+    request, status = parse_test_block(item["fields"]["System.Description"])
+    if status != "candidate":
+        raise BoardsError("Manual item is outside the test window")
+    return dict(item=item_id, revision=item["rev"], request=request,
+                query=guid(query_id), reviewer=reviewer_id, exported=int(time.time()))
+
+
+def manual_input(raw, query, reviewer):
+    if os.environ.get("SKU_RUN_REASON") != "Manual" or len(raw) > 4096:
+        raise BoardsError("Manual input requires a manually queued run and a small snapshot")
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_object)
+        if (not isinstance(data, dict)
+                or set(data) != {"item", "revision", "request", "query", "reviewer", "exported"}
+                or any(type(data[k]) is not int or data[k] <= 0 for k in ("item", "revision", "exported"))
+                or data["query"] != guid(query) or data["reviewer"] != guid(reviewer)
+                or not 0 <= time.time() - data["exported"] <= 1800):
+            raise ValueError("invalid snapshot")
+        request, status = parse_test_block(MARKER + " " + json.dumps(data["request"]))
+        if (status != "candidate" or request != data["request"]
+                or request["subscription"] != ONBOARDING_SUBSCRIPTION
+                or len(request["skuFamilies"]) != 1):
+            raise ValueError("invalid scope")
+    except (ValueError, RecursionError) as exc:
+        raise BoardsError("Invalid manual snapshot: use a fresh single-family export and matching IDs") from exc
+    return data
 
 
 def discover(query_id, reviewer_id):

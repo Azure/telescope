@@ -233,7 +233,7 @@ def rounds(arms, preflight, cutoff):
             raise RuntimeError("write outcome requires independent reconciliation")
 
 
-def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff):
+def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff, *, manual=False):
     sub = request["subscription"]
     if sub != board.ONBOARDING_SUBSCRIPTION:
         raise ConfigurationError(f"Work item {item}: subscription mismatch")
@@ -247,7 +247,10 @@ def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff):
                           object_pairs_hook=board.unique_object)
 
     def guard():
-        snapshot(item, reviewer, rev)
+        if not manual:
+            snapshot(item, reviewer, rev)
+        elif time.monotonic() >= cutoff:
+            raise TimeoutError("manual test window closed")
 
     guard()
     groups = az("group", "list")
@@ -259,7 +262,8 @@ def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff):
         arms = [Arm(role, plan, policy, directory, evidence, guard)
                 for role in ("target", "control")]
         for a in arms:
-            a.record("plan", dict(item=item, revision=rev, plan=plan))
+            a.record("plan", dict(item=item, revision=rev, plan=plan,
+                                  source="manual-unverified" if manual else "boards"))
         print(json.dumps(dict(item=item, family=family, groups=[a.rg for a in arms],
                               region=plan["region"], target=plan["target"], control=plan["control"])),
               flush=True)
@@ -284,6 +288,9 @@ def run(query, reviewer):
     os.umask(0o077)
     os.environ["AZURE_EXTENSION_USE_DYNAMIC_INSTALL"] = "no"
     policy = settings(query, reviewer, os.environ)
+    raw = os.environ.pop("SKU_MANUAL_REQUEST", "")
+    if raw:
+        manual = board.manual_input(raw, query, reviewer)
     policy["tenant"] = connection_tenant()
     reviewer = board.guid(reviewer)
     for tool in ("kubectl", "kubelogin", "ssh-keygen"):
@@ -295,6 +302,12 @@ def run(query, reviewer):
     evidence.mkdir(mode=0o700)
     print("##vso[task.setvariable variable=SkuEvidenceReady]true", flush=True)
     cutoff = time.monotonic() + 21 * 3600
+    if raw:
+        print("Manual test only: operator-supplied snapshot; Boards changes will not stop this run.", flush=True)
+        request = manual["request"]
+        family_run(manual["item"], reviewer, manual["revision"], request, request["skuFamilies"][0],
+                   policy, evidence, cutoff, manual=True)
+        return
     failed = False
     rows = board.inspect_query(query, reviewer)["items"]  # Verifies the Boards reader before discovery.
     for row in rows:

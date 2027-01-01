@@ -36,6 +36,25 @@ python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py inspect \
   --item-id <WORK_ITEM_ID> --reviewer-id <BOARDS_REVIEWER_UUID>
 ```
 
+## Temporary manual handoff
+
+For a single-family `AKS-VM-SKU-TEST` Feature, use the reviewer's existing
+local Azure CLI login from the repository root:
+
+```powershell
+python -B .\kcl\aks_vm_sku_onboarding\scripts\cli.py manual-preview --query-id <query-guid> --reviewer-id <reviewer-guid> --item-id <id>
+```
+
+Paste only the resulting JSON into `manualRequest` in a manual Telescope run
+within 30 minutes, with the same query and reviewer. Parameters are visible in
+run history. Never paste tokens. Start with `dryRun=true`. Empty input keeps
+normal discovery; scheduled runs cannot use this mode. The snapshot is not
+authenticated by the agent. Restrict queue access to authorized operators and
+require service-connection approval before live use. Review scope and cost
+against Boards at approval. `dryRun=false` uses the service connection for Azure
+only, without Boards reads or comments. Cancel manually if the item changes or
+closes. These runs are not qualification evidence.
+
 `report.py` formats an offline result into a consolidated HTML comment for
 review. It does not authenticate, attest the supplied result, or post. The
 `prepare-comment --report <JSON_PATH>` command prints the exact proposed text;

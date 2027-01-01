@@ -1,8 +1,9 @@
 import argparse
 import json
+import os
 from pathlib import Path
 
-from board import BoardsError, discover, inspect_item, inspect_query, unique_object
+from board import BoardsError, discover, inspect_item, inspect_query, manual_input, manual_preview, unique_object
 from report import from_dict, prepare_comment
 
 
@@ -17,6 +18,11 @@ def main():
     query_parser = sub.add_parser("inspect-query")
     query_parser.add_argument("--query-id", required=True)
     query_parser.add_argument("--reviewer-id", required=True)
+
+    manual = sub.add_parser("manual-preview")
+    manual.add_argument("--query-id", required=True)
+    manual.add_argument("--reviewer-id", required=True)
+    manual.add_argument("--item-id", required=True, type=int)
 
     live = sub.add_parser("run-query")
     live.add_argument("--query-id", required=True)
@@ -34,7 +40,13 @@ def main():
     report_parser.add_argument("--report", required=True, help="path to a JSON result, not a work item")
 
     args = parser.parse_args()
-    if args.command == "discover":
+    if args.command == "manual-preview":
+        try:
+            result = manual_preview(args.query_id, args.reviewer_id, args.item_id)
+        except ValueError as exc:
+            parser.exit(1, f"Manual preview stopped: {exc}\n")
+        print(json.dumps(result, separators=(",", ":")))
+    elif args.command == "discover":
         result = discover(args.query_id, args.reviewer_id)
         print(json.dumps(result))
     elif args.command == "run-query":
@@ -48,6 +60,11 @@ def main():
         except campaign.ERRORS as exc:
             parser.exit(1, f"Live campaign stopped: {type(exc).__name__}\n")
     elif args.command == "inspect-query":
+        if os.environ.get("SKU_MANUAL_REQUEST"):
+            data = manual_input(os.environ["SKU_MANUAL_REQUEST"], args.query_id, args.reviewer_id)
+            print(json.dumps(dict(source="manual-unverified", item=data["item"], revision=data["revision"],
+                                  families=data["request"]["skuFamilies"], regions=data["request"]["regions"])))
+            return
         result = inspect_query(args.query_id, args.reviewer_id)
         print(json.dumps(result))
         if any(item["status"] in ("blocked", "reconcile") for item in result["items"]):

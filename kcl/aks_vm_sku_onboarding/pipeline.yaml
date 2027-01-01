@@ -8,6 +8,9 @@ parameters:
 - name: boardsReviewerId
   type: string
   default: ''
+- name: manualRequest
+  type: string
+  default: ''
 - name: dryRun
   type: boolean
   default: true
@@ -58,6 +61,8 @@ jobs:
     displayName: Inspect Boards or run three paired AKS rounds and cleanup
     env:
       ADO_QUERY_ID: ${{ parameters.adoQueryId }}
+      SKU_MANUAL_REQUEST: ${{ parameters.manualRequest }}
+      SKU_RUN_REASON: $(Build.Reason)
       BOARDS_REVIEWER_ID: ${{ parameters.boardsReviewerId }}
       CONFIGURED_BOARDS_REVIEWER_ID: $(AKS_VM_BOARDS_REVIEWER_ID)
       AKS_VM_BOARDS_READER_ID: $(AKS_VM_BOARDS_READER_ID)

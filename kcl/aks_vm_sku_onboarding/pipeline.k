@@ -25,6 +25,11 @@ output = ap.Pipeline {
             default = ""
         },
         ap.Parameter {
+            name = "manualRequest"
+            type = "string"
+            default = ""
+        },
+        ap.Parameter {
             name = "dryRun"
             type = "boolean"
             default = True
@@ -92,6 +97,8 @@ exec python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py "$operation" \\
             }
             env = {
                 ADO_QUERY_ID = "\${{ parameters.adoQueryId }}"
+                SKU_MANUAL_REQUEST = "\${{ parameters.manualRequest }}"
+                SKU_RUN_REASON = "$(Build.Reason)"
                 BOARDS_REVIEWER_ID = "\${{ parameters.boardsReviewerId }}"
                 CONFIGURED_BOARDS_REVIEWER_ID = "$(AKS_VM_BOARDS_REVIEWER_ID)"
                 AKS_VM_BOARDS_READER_ID = "$(AKS_VM_BOARDS_READER_ID)"

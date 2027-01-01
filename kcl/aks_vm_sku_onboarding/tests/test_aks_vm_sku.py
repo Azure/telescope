@@ -187,9 +187,9 @@ class IntakeTests(unittest.TestCase):
         sleep.assert_not_called()
 
     def test_boards_error_hides_response(self):
-        error = subprocess.CalledProcessError(1, "az", stderr="Forbidden: TF400813 private detail")
+        error = subprocess.CalledProcessError(1, "az", stderr="Forbidden: TF400813 private detail line 429")
         with patch.object(subprocess, "run", side_effect=error) as run:
-            with self.assertRaisesRegex(board.BoardsError, "connectionData.*FORBIDDEN") as caught:
+            with self.assertRaisesRegex(board.BoardsError, "connectionData.*FORBIDDEN TF400813") as caught:
                 board.verify_reviewer(ident(2))
             run.assert_called_once()
             self.assertNotIn("private detail", str(caught.exception))
@@ -207,6 +207,25 @@ class IntakeTests(unittest.TestCase):
         with patch.object(board, "az_rest", return_value={"authenticatedUser": {"id": ident(3)}}):
             with self.assertRaises(ValueError):
                 board.verify_reviewer(ident(2))
+
+    @patch.dict(board.os.environ, AKS_VM_BOARDS_READER_ID="")
+    def test_manual_preview_is_scoped_and_omits_private_fields(self):
+        row = item()
+        row["fields"]["System.Tags"] = "AKS-VM-SKU-TEST"
+        self.assertEqual(board.classify(row, [], ident(2))["status"], "skip")
+        with patch.object(board, "verify_reviewer", return_value=ident(2)), \
+                patch.object(board, "saved_query", return_value=[17]), \
+                patch.object(board, "item_snapshot", return_value=(row, [])) as read:
+            with self.assertRaises(board.BoardsError):
+                board.manual_preview(ident(9), ident(2), 18)
+            read.assert_not_called()
+            result = board.manual_preview(ident(9), ident(2), 17)
+            self.assertEqual(result["request"], REQUEST)
+            self.assertEqual(result["reviewer"], ident(2))
+            self.assertEqual(result["query"], ident(9))
+            row["fields"]["System.State"] = "Closed"
+            with self.assertRaises(board.BoardsError):
+                board.manual_preview(ident(9), ident(2), 17)
 
     def test_discovery_does_not_read_work_item_contents(self):
         with patch.object(board, "verify_reviewer", return_value=ident(2)), \

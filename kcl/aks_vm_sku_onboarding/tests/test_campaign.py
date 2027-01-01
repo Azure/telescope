@@ -49,6 +49,26 @@ class CampaignTests(unittest.TestCase):
         c.family_run(17, self.policy["reviewer"], 1, self.request, "Esv5", self.policy,
                      self.root, time.monotonic() + 72000)
 
+    def test_manual_handoff(self):
+        data = dict(item=17, revision=3, exported=int(time.time()), query=self.policy["query"],
+                    reviewer=self.policy["reviewer"], request=dict(self.request, regions=["eastus2"],
+                    skuFamilies=["Dsv5"], maxAvailableQuota=500, dependencyDueDate="2030-01-01"))
+        with patch.dict(os.environ, dict(self.env, SKU_RUN_REASON="Manual",
+                                        SKU_MANUAL_REQUEST=c.json.dumps(data)), clear=True), \
+                patch.object(c.shutil, "which", return_value="tool"), \
+                patch.object(c, "connection_tenant", return_value=self.plan["tenant"]), \
+                patch.object(c.board, "az_rest", side_effect=AssertionError("unexpected Boards request")):
+            c.run(data["query"], data["reviewer"])
+            c.snapshot.assert_not_called()
+            self.assertEqual(len(self.calls), 42)
+            for change in (dict(exported=1), dict(reviewer=str(uuid4())),
+                           dict(request=dict(data["request"], subscription=str(uuid4())))):
+                with self.assertRaises(c.board.BoardsError):
+                    c.board.manual_input(c.json.dumps(dict(data, **change)), data["query"], data["reviewer"])
+            os.environ["SKU_RUN_REASON"] = "Schedule"
+            with self.assertRaises(c.board.BoardsError):
+                c.board.manual_input(c.json.dumps(data), data["query"], data["reviewer"])
+
     def test_three_pairs_in_order(self):
         self.family()
         for role in ("target", "control"):
