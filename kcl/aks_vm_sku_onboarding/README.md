@@ -75,7 +75,9 @@ and non-admin kubeconfig access. Clusters use managed Entra authentication
 and Azure RBAC. The service connection must already have data-plane access
 to manage probe namespaces and workloads, read nodes and retrieve pod logs.
 The pipeline neither assigns roles nor requests admin credentials. Confirm
-the Linux agent has az, kubectl, kubelogin, ssh-keygen and Python 3.11+.
+the Linux agent has az, kubectl, ssh-keygen and Python 3.11+. For live runs,
+`KubeloginInstaller@0` adds kubelogin 0.2.23 to PATH before Azure CLI starts.
+The agent needs the cached version or access to GitHub releases.
 Each item's `AKS-SKU-TEST` block supplies `subscription`, `region` or ordered
 `regions`, `skuFamilies`, `dependencyDueDate`, `maxAvailableQuota` and optional
 `scheduledWindow`. The subscription must match the onboarding-only constant

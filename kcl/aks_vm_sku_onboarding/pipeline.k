@@ -58,6 +58,13 @@ output = ap.Pipeline {
         timeoutInMinutes = 1440
         cancelTimeoutInMinutes = 120
         steps = [steps.Task {
+            task = "KubeloginInstaller@0"
+            displayName = "Install kubelogin for AKS authentication"
+            condition = "and(succeeded(), eq('\${{ parameters.dryRun }}', 'False'))"
+            inputs = {
+                kubeloginVersion = "0.2.23"
+            }
+        }, steps.Task {
             task = "AzureCLI@2"
             displayName = "Inspect Boards or run three paired AKS rounds and cleanup"
             inputs = {

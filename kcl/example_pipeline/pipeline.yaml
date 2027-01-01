@@ -28,6 +28,11 @@ jobs:
   timeoutInMinutes: 1440
   cancelTimeoutInMinutes: 120
   steps:
+  - task: KubeloginInstaller@0
+    inputs:
+      kubeloginVersion: '0.2.23'
+    condition: and(succeeded(), eq('${{ parameters.dryRun }}', 'False'))
+    displayName: Install kubelogin for AKS authentication
   - task: AzureCLI@2
     inputs:
       azureSubscription: Azure-for-Telescope-internal
