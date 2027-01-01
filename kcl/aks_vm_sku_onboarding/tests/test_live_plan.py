@@ -42,8 +42,11 @@ class LivePlanTests(unittest.TestCase):
                                           patchVersions={"1.34.2": {}})])
         self.catalog = [vm(TARGET, 2, "E"), vm(SYSTEM, 4, "d"), vm(CONTROL, 2, "D")]
         self.usage = [usage("cores", 224), usage("e", 100), usage("d", 124)]
+        self.locations = dict(value=[dict(name=r) for r in REGIONS])
         self.reads = {("account", "show"): self.account,
-                      ("account", "list-locations"): [dict(name=r) for r in REGIONS]}
+                      ("rest", "--method", "get", "--url",
+                       f"https://management.azure.com/subscriptions/{SUB}/locations?api-version=2022-12-01"):
+                          self.locations}
         for region in REGIONS:
             self.reads["aks", "get-versions", "--location", region] = self.versions
             self.reads["vm", "list-skus", "--location", region, "--all",
@@ -53,6 +56,16 @@ class LivePlanTests(unittest.TestCase):
 
     def select(self, family="Eav7"):
         return live_plan.select(self.az, self.request, family, self.policy)
+
+    def test_cli_location_case_and_string_usage(self):
+        for row in self.catalog:
+            row["locations"] = ["WestUS3"]
+        for row in self.usage:
+            row.update(currentValue="0", limit=str(row["limit"]))
+        self.assertEqual(self.select()["region"], "westus3")
+        for bad in ("-1", "0.1", True, None):
+            self.usage[0]["currentValue"] = bad
+            self.assertRaises(ValueError, self.select)
 
     def test_order_and_smallest_matching_catalog_size(self):
         self.catalog.insert(0, vm("Standard_E4as_v7", 4, "e"))
@@ -77,7 +90,13 @@ class LivePlanTests(unittest.TestCase):
             self.account[key] = value
             self.assertRaises(ValueError, self.select)
             self.account[key] = original
-        self.reads["account", "list-locations"].pop()
+        self.locations["value"].pop()
+        self.assertRaises(ValueError, self.select)
+
+    def test_incomplete_location_response_blocks_selection(self):
+        self.locations["nextLink"] = "more"
+        self.assertRaises(ValueError, self.select)
+        self.locations.clear()
         self.assertRaises(ValueError, self.select)
 
     def test_patch_and_preview(self):

@@ -242,9 +242,21 @@ def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff, *
         cutoff = min(cutoff, time.monotonic() + end.timestamp() - time.time())
 
     def az(*args):
-        return json.loads(command(["az", *args, "--subscription", sub, "--only-show-errors",
-                                   "-o", "json"], min(cutoff, time.monotonic() + 180)),
-                          object_pairs_hook=board.unique_object)
+        operation = "subscription locations" if args[0] == "rest" else " ".join(args[:2])
+        try:
+            raw = command(["az", *args, "--subscription", sub, "--only-show-errors",
+                           "-o", "json"], min(cutoff, time.monotonic() + 180))
+            return json.loads(raw, object_pairs_hook=board.unique_object)
+        except (subprocess.CalledProcessError, TimeoutError, ValueError) as exc:
+            reason = type(exc).__name__
+            if isinstance(exc, subprocess.CalledProcessError):
+                reason = f"exit {exc.returncode}"
+                code = re.search(r"\b(AuthorizationFailed|Forbidden|SubscriptionNotFound|"
+                                 r"InvalidApiVersionParameter|unrecognized arguments)\b", exc.stderr or "", re.I)
+                if code:
+                    reason += ": " + code.group()
+            print(f"Azure preflight failed: {operation} ({reason})", flush=True)
+            raise
 
     def guard():
         if not manual:

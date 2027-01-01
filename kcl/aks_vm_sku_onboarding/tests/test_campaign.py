@@ -93,6 +93,15 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(c.live_plan.select.call_count, 1)
         self.assertEqual(c.live_cluster.close.call_count, 2)
 
+    def test_preflight_error_names_read_without_raw_stderr(self):
+        c.command.side_effect = c.subprocess.CalledProcessError(
+            1, "az", stderr="AuthorizationFailed private details")
+        with self.assertRaises(c.subprocess.CalledProcessError):
+            self.family()
+        c.print.assert_called_once_with("Azure preflight failed: group list (exit 1: AuthorizationFailed)",
+                                        flush=True)
+        c.live_cluster.deploy.assert_not_called()
+
     def test_existing_inventory_blocks_setup(self):
         c.command.return_value = '[{"name":"sku-probe-leftover"}]'
         with self.assertRaises(RuntimeError):

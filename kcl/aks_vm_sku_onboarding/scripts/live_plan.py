@@ -24,7 +24,12 @@ def _scope(az, request, tenant):
     _require(isinstance(account, dict) and account.get("state") == "Enabled"
              and board.guid(account.get("id")) == request["subscription"]
              and board.guid(account.get("tenantId")) == tenant, "Azure identity mismatch")
-    locations = _rows(az("account", "list-locations"), "locations")
+    # account list-locations rejects --subscription; scope the ARM read explicitly.
+    url = (f"https://management.azure.com/subscriptions/{request['subscription']}"
+           "/locations?api-version=2022-12-01")
+    response = az("rest", "--method", "get", "--url", url)
+    _require(isinstance(response, dict) and not response.get("nextLink"), "incomplete locations")
+    locations = _rows(response.get("value"), "locations")
     _require(all(any(row.get("name") == region for row in locations)
                  for region in request["regions"]), "unknown Azure location")
 
@@ -62,7 +67,8 @@ def _catalog(az, region, approved, family):
         seen.add(name)
         if (row.get("resourceType") != "virtualMachines"
                 or not isinstance(row.get("locations"), list)
-                or region not in row["locations"] or row.get("restrictions") != []):
+                or not any(isinstance(loc, str) and loc.lower() == region for loc in row["locations"])
+                or row.get("restrictions") != []):
             continue
         caps = {}
         for cap in _rows(row.get("capabilities"), "SKU capabilities"):
@@ -87,6 +93,13 @@ def _catalog(az, region, approved, family):
     return result
 
 
+def _quota_count(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        return int(value)
+    _require(type(value) is int and value >= 0, "invalid quota count")
+    return value
+
+
 def _usage(az, region):
     readings = {}
     for row in _rows(az("vm", "list-usage", "--location", region), "usage"):
@@ -94,7 +107,8 @@ def _usage(az, region):
         key = name.get("value") if isinstance(name, dict) else None
         _require(isinstance(key, str) and key and key.lower() not in readings,
                  "missing or ambiguous quota name")
-        readings[key.lower()] = dict(used=row.get("currentValue"), limit=row.get("limit"))
+        readings[key.lower()] = dict(used=_quota_count(row.get("currentValue")),
+                                     limit=_quota_count(row.get("limit")))
     return readings
 
 
@@ -105,6 +119,7 @@ def _regional(az, request, family, region, policy):
     catalog = _catalog(az, region, approved, family)
     targets = sku.derive_target_candidates(family, catalog.values())
     if not targets:
+        print(f"{region}: no unrestricted eligible target size for {family}", flush=True)
         return None
     _require(len({(r["arch"], r["quotaFamily"]) for r in targets}) == 1,
              "ambiguous target architecture or quota family")
