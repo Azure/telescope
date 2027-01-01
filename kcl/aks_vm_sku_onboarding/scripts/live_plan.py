@@ -127,11 +127,11 @@ def _regional(az, request, family, region, policy):
     for system in systems:
         for control in controls:
             fit = quota.evaluate(target, system, control, request["maxAvailableQuota"], usage)
-            if fit["fits"] and fit["readings"]["cores"]["additional"] <= policy["maxCores"]:
+            if fit["fits"]:
                 return dict(region=region, target=target["name"], system=system["name"],
                             control=control["name"], arch=target["arch"], family=family,
                             subscription=request["subscription"], tenant=policy["tenant"],
-                            version=policy["version"], maxCores=policy["maxCores"],
+                            version=policy["version"], maxCores=fit["maxCores"],
                             resources=[target, system, control])
     return None
 
@@ -139,18 +139,12 @@ def _regional(az, request, family, region, policy):
 def select(az, request, family, policy):
     """Return the first full paired fit; never treat a failed read as a deficit."""
     _require(family.lower() in {f.lower() for f in request["skuFamilies"]}, "undeclared family")
-    subscriptions = policy.get("subscriptions")
-    _require(isinstance(subscriptions, dict), "missing subscription policy")
-    allowed = subscriptions.get(request["subscription"])
-    _require(isinstance(allowed, list) and all(r in allowed for r in request["regions"]),
-             "unapproved subscription or region")
+    _require(request["subscription"] == board.ONBOARDING_SUBSCRIPTION, "subscription mismatch")
     for role in ("systems", "controls"):
         names = policy.get(role)
         _require(isinstance(names, list) and names
                  and all(isinstance(n, str) and n.startswith("Standard_") for n in names)
                  and len({n.lower() for n in names}) == len(names), "invalid " + role)
-    _require(type(policy.get("maxCores")) is int and policy["maxCores"] > 0,
-             "invalid peak cap")
     _require(isinstance(policy.get("version"), str)
              and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", policy["version"]),
              "expected exact Kubernetes patch")
@@ -172,7 +166,7 @@ def recheck(az, request, plan):
     _scope(az, request, plan["tenant"])
     pinned = dict(systems=[plan["system"]],
                   controls=[plan["control"]], tenant=plan["tenant"],
-                  version=plan["version"], maxCores=plan["maxCores"])
+                  version=plan["version"])
     fresh = _regional(az, request, plan["family"], plan["region"], pinned)
     _require(fresh == plan, "pinned plan changed or insufficient quota")
     return True

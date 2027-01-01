@@ -61,38 +61,44 @@ deadline per pair. An error stops that family. Cleanup has separate deadlines.
 The job stops new work after 21 hours; additional manual runs are new campaigns.
 
 Before enabling, restrict branch, service connection, private artifacts and
-queue-time overrides. Configure an ADO exclusive lock and require all other
-allocators to use the same existing blob `aks-sku-locks/campaign`. Grant the
-connection lease access, subscription-wide inventory, AKS lifecycle, Boards
-and non-admin kubeconfig access. Confirm Entra group authorization and that
+queue-time overrides. Timeouts do not serialize runs. Two simultaneous starts
+can both see empty inventory. Use an ADO exclusive lock on a shared protected
+resource to serialize live runs. No storage lease is required.
+Grant the connection subscription-wide inventory, AKS lifecycle, Boards
+and non-admin kubeconfig access. Clusters use managed Entra authentication
+and Azure RBAC. The service connection must already have data-plane access
+to manage probe namespaces and workloads, read nodes and retrieve pod logs.
+The pipeline neither assigns roles nor requests admin credentials. Confirm
 the Linux agent has az, kubectl, kubelogin, ssh-keygen and Python 3.11+.
 Each item's `AKS-SKU-TEST` block supplies `subscription`, `region` or ordered
 `regions`, `skuFamilies`, `dependencyDueDate`, `maxAvailableQuota` and optional
-`scheduledWindow`. The planner resolves the smallest matching unrestricted
+`scheduledWindow`. The subscription must match the onboarding-only constant
+`board.ONBOARDING_SUBSCRIPTION`. A mismatch fails dry runs and stops live
+campaigns before deployment. Regions come from the item in preference order
+and must be valid Azure locations. The planner resolves the smallest matching unrestricted
 size in the regional Compute catalog. No per-SKU variable is needed. Compute
 availability does not guarantee AKS acceptance. `pipeline.k` defines the live
 query, Kubernetes patch, system sizes, control candidates and image references.
-Use a patch supported in the requested regions. The protected image references
-must resolve to approved architecture-specific Python images.
+Use a patch supported in the requested regions. The service connection's active
+Azure tenant must match each target subscription. KCL pins the x64 and arm64
+Linux manifests from the Python OCI index at
+`public.ecr.aws/docker/library/python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b`.
+Confirm image approval, registry access and HTTPS egress to `www.microsoft.com`
+before enabling live runs. No tenant or image pipeline variables are required.
 
-Set these protected ADO variables once per environment (not queue-time inputs):
-
-| Variable | Value |
-| --- | --- |
-| `AKS_VM_ALLOWED_SCOPES` | Space-separated `<subscription-guid>:<region>` pairs. All requested alternatives must be authorized. |
-| `AKS_VM_MAX_CORES` | Positive combined peak vCPU cap including both system pools. |
-| `AKS_VM_TENANT` | Expected Azure tenant GUID. |
-| `AKS_VM_ADMIN_GROUP` | Approved Entra group object GUID. |
-| `AKS_VM_LOCK_ACCOUNT` | Storage account containing the shared lease blob. |
-| `AKS_VM_PROBE_X64` / `AKS_VM_PROBE_ARM64` | Set each needed architecture to `<registry>/python@sha256:<64 lowercase hex digits>`. |
-| `AKS_VM_LIVE` | Set `true` only after review. Live execution also requires `dryRun=false`. |
+`dryRun=false` is the only pipeline switch for billable execution. Restrict
+queue permissions and configure ADO approvals on the service connection.
+The item sets the per-family target vCPU ceiling. The paired ceiling is
+`2 * maxAvailableQuota + 6 * system VM vCPUs` (up to three system nodes
+per cluster). For a ceiling of 100 and four-vCPU system nodes this is 224.
+There is no separate pipeline-wide spending cap. The planner compares actual
+peak demand with regional and VM-family headroom before setup and each round.
 
 Restrict the first campaign to one approved item. Allow up to
 100 probe nodes plus six system nodes. The pipeline publishes per-arm JSONL
 receipts, not a qualification verdict. Confirm artifact permissions and retention.
-On agent loss or uncertain writes the infinite lease may remain held. Inspect
-the logged group IDs, operations, quota and credentials before authorizing
-recovery or releasing the lease. Never delete a node resource group directly.
+After agent loss or uncertain writes, inspect the logged group IDs, operations,
+quota and credentials before restarting. Never delete a node resource group directly.
 Automatic recovery from agent loss and post-deletion quota reconciliation
 are not implemented. A failed ownership check can leave resources billing.
 

@@ -34,7 +34,9 @@ def evaluate(target, system, control, item_ceiling, usage):
         if control_cpus != target_cpus:
             raise ValueError("control must match target vCPU count")
         add(control_family, control_cpus * 50)
-    add(system_family, system_cpus * 3 * arms)
+    system_peak = system_cpus * 3 * arms
+    add(system_family, system_peak)
+    max_cores = item_ceiling * arms + system_peak
     amounts["cores"] = sum(amounts.values())
     if not isinstance(usage, dict):
         raise ValueError("missing quota readings")
@@ -55,6 +57,8 @@ def evaluate(target, system, control, item_ceiling, usage):
         }
     return {
         "kind": "offline-arithmetic-unverified",
-        "fits": all(reading["deficit"] == 0 for reading in readings.values()),
+        "maxCores": max_cores,
+        "fits": amounts["cores"] <= max_cores and all(
+            reading["deficit"] == 0 for reading in readings.values()),
         "readings": readings,
     }

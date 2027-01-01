@@ -16,21 +16,16 @@ class CampaignTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.sub = str(uuid4())
-        self.policy = dict(enabled=True, subscriptions={self.sub: ["westus2"]},
-                           query=str(uuid4()), reviewer=str(uuid4()), lockAccount="testlock",
-                           adminGroup=str(uuid4()), images={"x64": "registry/python@sha256:" + "a"*64})
+        self.sub = c.board.ONBOARDING_SUBSCRIPTION
+        self.policy = dict(query=str(uuid4()), reviewer=str(uuid4()),
+                           images={"x64": "registry/python@sha256:" + "a"*64})
         self.plan = dict(subscription=self.sub, target="Standard_E2s_v5", control="Standard_D2s_v5",
                          system="Standard_D4s_v5", arch="x64", tenant=str(uuid4()),
                          region="westus2", version="1.35.0")
         self.request = dict(subscription=self.sub, skuFamilies=["Esv5", "Esv6"])
-        self.env = dict(AKS_VM_LIVE="true", AKS_VM_ALLOWED_SCOPES=self.sub + ":westus2",
-                        AKS_VM_MAX_CORES="224", AKS_VM_TENANT=self.plan["tenant"],
-                        AKS_VM_ADMIN_GROUP=self.policy["adminGroup"], AKS_VM_LOCK_ACCOUNT="testlock",
-                        AKS_VM_PROBE_X64=self.policy["images"]["x64"], AKS_QUERY_SCOPE=self.policy["query"],
+        self.env = dict(AKS_VM_PROBE_X64=self.policy["images"]["x64"], AKS_QUERY_SCOPE=self.policy["query"],
                         AKS_VERSION=self.plan["version"], AKS_SYSTEM_SKUS=self.plan["system"],
                         AKS_CONTROL_SKUS=self.plan["control"], AKS_SKU_EVIDENCE=str(self.root / "logs"))
-        self.lease = c.Lease(self.policy)
         self.calls = []
         self.fail = None
 
@@ -52,7 +47,7 @@ class CampaignTests(unittest.TestCase):
 
     def family(self):
         c.family_run(17, self.policy["reviewer"], 1, self.request, "Esv5", self.policy,
-                     self.lease, self.root, time.monotonic() + 72000)
+                     self.root, time.monotonic() + 72000)
 
     def test_three_pairs_in_order(self):
         self.family()
@@ -62,7 +57,6 @@ class CampaignTests(unittest.TestCase):
                               ("prepare", "scale_1", "pod_1", "scale_50", "pod_50", "scale_0", "teardown")])
         self.assertEqual(c.live_plan.recheck.call_count, 3)
         self.assertEqual(c.live_cluster.close.call_count, 2)
-        self.assertFalse(self.lease.pending)
 
     def test_timeout_still_cleans_both(self):
         self.fail = "pod_1"
@@ -72,12 +66,12 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse(any(r > 1 or p == "scale_50" for _, r, p in self.calls))
         self.assertEqual(c.live_cluster.close.call_count, 2)
 
-    def test_failed_cleanup_holds_lock(self):
+    def test_failed_cleanup_stops_before_second_family(self):
         c.live_cluster.close.side_effect = RuntimeError("unconfirmed")
-        with self.assertRaises(RuntimeError), self.lease:
-            self.family()
-        self.assertTrue(self.lease.pending)
-        self.assertFalse(any("release" in call.args[0] for call in c.command.call_args_list))
+        with self.assertRaises(c.CleanupPending):
+            self.run_query()
+        self.assertEqual(c.live_plan.select.call_count, 1)
+        self.assertEqual(c.live_cluster.close.call_count, 2)
 
     def test_existing_inventory_blocks_setup(self):
         c.command.return_value = '[{"name":"sku-probe-leftover"}]'
@@ -86,24 +80,48 @@ class CampaignTests(unittest.TestCase):
         c.live_cluster.deploy.assert_not_called()
 
     def test_missing_settings_block_before_network(self):
-        with patch.dict(os.environ, {"AKS_VM_LIVE": "$(AKS_VM_LIVE)"}, clear=True), \
+        with patch.dict(os.environ, {"AKS_VERSION": "$(AKS_VERSION)"}, clear=True), \
                 patch.object(c.board, "verify_reviewer") as verify:
-            with self.assertRaisesRegex(c.ConfigurationError, "AKS_VM_LIVE.*AKS_VM_ALLOWED_SCOPES"):
+            with self.assertRaisesRegex(c.ConfigurationError, "AKS_VERSION"):
                 c.run(self.policy["query"], self.policy["reviewer"])
             verify.assert_not_called()
             c.command.assert_not_called()
 
     def test_invalid_settings(self):
-        for key, bad in (("AKS_VM_LIVE", "false"), ("AKS_VM_ALLOWED_SCOPES", self.sub + ":*"),
-                         ("AKS_VM_MAX_CORES", "0"), ("AKS_VM_PROBE_X64", "registry/python:latest")):
+        for key, bad in (("AKS_QUERY_SCOPE", "bad"), ("AKS_VM_PROBE_X64", "registry/python:latest")):
             with self.subTest(key=key), self.assertRaisesRegex(c.ConfigurationError, key):
                 c.settings(self.policy["query"], self.policy["reviewer"], dict(self.env, **{key: bad}))
 
-    def test_query_dispatches_only_eligible_families(self):
+    def test_later_mismatch_stops_entire_batch_before_deployment(self):
+        rows = [dict(item=17, status="candidate"),
+                dict(item=22, status="blocked", reason="SubscriptionMismatch")]
+        with patch.dict(os.environ, self.env, clear=True), patch.object(c.shutil, "which", return_value="tool"), \
+                patch.object(c, "connection_tenant", return_value=self.plan["tenant"]), \
+                patch.object(c.board, "verify_reviewer", return_value=self.policy["reviewer"]), \
+                patch.object(c.board, "inspect_query", return_value=dict(items=rows)):
+            with self.assertRaisesRegex(c.ConfigurationError, "22: subscription mismatch"):
+                c.run(self.policy["query"], self.policy["reviewer"])
+            c.command.assert_not_called()
+            c.live_cluster.deploy.assert_not_called()
+
+    def test_invalid_connection_tenant_blocks_before_deployment(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            with self.assertRaisesRegex(c.ConfigurationError, "service connection"):
+                c.run(self.policy["query"], self.policy["reviewer"])
+            c.live_cluster.deploy.assert_not_called()
+
+    def run_query(self):
+        c.command.side_effect = lambda args, *a, **kw: (
+            self.plan["tenant"] + "\n" if args[:3] == ["az", "account", "show"] else "[]")
         rows = [dict(item=17, status="candidate"), dict(item=22, status="skip")]
         with patch.dict(os.environ, self.env, clear=True), patch.object(c.shutil, "which", return_value="tool"), \
                 patch.object(c.board, "verify_reviewer", return_value=self.policy["reviewer"]), \
                 patch.object(c.board, "inspect_query", return_value=dict(items=rows)):
             c.run(self.policy["query"], self.policy["reviewer"])
+
+    def test_query_dispatches_only_eligible_families(self):
+        self.run_query()
+        self.assertFalse(any("storage" in call.args[0] for call in c.command.call_args_list))
         self.assertEqual([call.args[2] for call in c.live_plan.select.call_args_list], ["Esv5", "Esv6"])
+        self.assertEqual(c.live_plan.select.call_args.args[3]["tenant"], self.plan["tenant"])
         self.assertEqual(len(self.calls), 2 * 3 * 2 * 7)

@@ -9,7 +9,7 @@ import board
 import live_plan
 
 
-SUB = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+SUB = board.ONBOARDING_SUBSCRIPTION
 TENANT = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 TARGET = "Standard_E2as_v7"
 SYSTEM = "Standard_D4s_v5"
@@ -34,9 +34,9 @@ class LivePlanTests(unittest.TestCase):
         raw = dict(subscription=SUB, regions=REGIONS, skuFamilies=["Eav7", "Fadv7"],
                    maxAvailableQuota=100, dependencyDueDate="2030-01-01")
         self.request, _ = board.parse_test_block(board.MARKER + json.dumps(raw))
-        self.policy = dict(subscriptions={SUB: REGIONS[::-1]}, tenant=TENANT,
+        self.policy = dict(tenant=TENANT,
                            controls=[CONTROL], systems=[SYSTEM],
-                           version="1.34.2", maxCores=224, unrelated=True)
+                           version="1.34.2", unrelated=True)
         self.account = dict(id=SUB, tenantId=TENANT, state="Enabled")
         self.versions = dict(values=[dict(version="1.34", isPreview=False,
                                           patchVersions={"1.34.2": {}})])
@@ -66,8 +66,8 @@ class LivePlanTests(unittest.TestCase):
         self.catalog.extend(vm(n, 2, "e") for n in ("Standard_F2ad_v7", "Standard_F2ads_v7"))
         self.assertEqual(self.select("fADV7")["target"], "Standard_F2ads_v7")
 
-    def test_all_regions_must_be_authorized(self):
-        self.policy["subscriptions"][SUB] = REGIONS[:1]
+    def test_subscription_must_match_before_azure_reads(self):
+        self.request["subscription"] = TENANT
         self.assertRaises(ValueError, self.select)
         self.az.assert_not_called()
 
@@ -99,11 +99,22 @@ class LivePlanTests(unittest.TestCase):
         self.usage.pop()
         self.assertRaises(ValueError, self.select)
 
-    def test_caps(self):
-        self.policy["maxCores"] = 223
-        self.assertRaises(ValueError, self.select)
-        self.policy["maxCores"] = 224
+    def test_item_ceiling_and_system_peak(self):
+        plan = self.select()
+        self.assertEqual(plan["maxCores"], 224)
         self.request["maxAvailableQuota"] = 99
+        self.assertRaises(ValueError, self.select)
+        self.request["maxAvailableQuota"] = 125
+        self.assertEqual(self.select()["maxCores"], 274)
+        self.assertRaises(ValueError, live_plan.recheck, self.az, self.request, plan)
+
+    def test_larger_system_pool_and_regional_shortfall(self):
+        self.catalog[1] = vm("Standard_D8s_v5", 8, "d")
+        self.policy["systems"] = ["Standard_D8s_v5"]
+        self.usage[-1]["limit"] = 148
+        self.usage[0]["limit"] = 248
+        self.assertEqual(self.select()["maxCores"], 248)
+        self.usage[0]["limit"] = 247
         self.assertRaises(ValueError, self.select)
 
     def test_no_target_only_or_inexact_control(self):

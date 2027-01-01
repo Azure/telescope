@@ -20,13 +20,13 @@ def _group_id(a, name):
 
 def _scope(a):
     run = UUID(a.run)
-    for guid in (a.sub, a.admin_group, a.tenant):
+    for guid in (a.sub, a.tenant):
         _require(str(UUID(guid)) == guid.lower(), "invalid arm GUID")
     cid = _group_id(a, a.rg) + "/providers/Microsoft.ContainerService/managedClusters/" + a.cluster
     _require(str(run) == a.run and a.rg == "sku-probe-" + a.run
              and a.managed == a.rg + "-nodes" and a.cluster == "probe-" + run.hex[:16]
              and a.cluster_id.lower() == cid.lower(), "invalid arm scope")
-    return (a.run, a.sub, a.region, a.cluster_id, a.system, a.config, a.admin_group, a.tenant, a.version)
+    return (a.run, a.sub, a.region, a.cluster_id, a.system, a.config, a.tenant, a.version)
 
 
 def _state(obj):
@@ -85,8 +85,8 @@ def _cluster(a, closing=False):
     if not closing:
         aad = c["aadProfile"]
         _require(aad["managed"] is True and aad["tenantId"].lower() == a.tenant.lower()
-                 and [s.lower() for s in aad["adminGroupObjectIDs"]] == [a.admin_group.lower()]
-                 and aad["enableAzureRbac"] is False and c["enableRbac"] is True
+                 and aad.get("adminGroupObjectIDs") in (None, [])
+                 and aad["enableAzureRbac"] is True and c["enableRbac"] is True
                  and c["kubernetesVersion"] == a.version
                  and c.get("currentKubernetesVersion", a.version) == a.version,
                  "unexpected cluster version or access policy")
@@ -181,7 +181,7 @@ def deploy(arm):
                  "--vm-set-type", "VirtualMachineScaleSets", "--network-plugin", "azure",
                  "--network-plugin-mode", "overlay", "--load-balancer-sku", "standard",
                  "--enable-managed-identity", "--ssh-key-value", str(pub), "--enable-aad",
-                 "--aad-admin-group-object-ids", a.admin_group, "--tags", tag,
+                 "--enable-azure-rbac", "--tags", tag,
                  "--nodepool-tags", tag, write=True)
         finally:
             try:

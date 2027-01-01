@@ -24,7 +24,7 @@ def ident(n):
 
 
 REQUEST = {
-    "subscription": ident(1),
+    "subscription": board.ONBOARDING_SUBSCRIPTION,
     "regions": ["westus3", "eastus2"],
     "dependencyDueDate": "2030-03-01",
     "skuFamilies": ["Dav7", "Dadsv7", "Dalv7", "Daldv7"],
@@ -102,6 +102,11 @@ class IntakeTests(unittest.TestCase):
 
     def test_scope_and_marker_hold(self):
         self.assertEqual(board.classify(item(), [], ident(2))["status"], "candidate")
+        other = item()
+        fields = other["fields"]
+        fields["System.Description"] = fields["System.Description"].replace(
+            board.ONBOARDING_SUBSCRIPTION, ident(1))
+        self.assertEqual(board.classify(other, [], ident(2))["reason"], "SubscriptionMismatch")
         self.assertEqual(board.classify(item(), [{"text": "aks-sku-result:17:final"}], ident(2))["status"], "reconcile")
         with self.assertRaises(ValueError):
             board.classify(item(), [], ident(4))

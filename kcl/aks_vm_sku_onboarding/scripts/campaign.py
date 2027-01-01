@@ -39,9 +39,7 @@ def settings(query, reviewer, env):
         except ValueError as exc:
             raise ConfigurationError(f"Expected a GUID for {key}") from exc
 
-    required = ("AKS_VM_LIVE", "AKS_VM_ALLOWED_SCOPES", "AKS_VM_MAX_CORES",
-                "AKS_VM_ADMIN_GROUP", "AKS_VM_TENANT", "AKS_VM_LOCK_ACCOUNT",
-                "AKS_VERSION", "AKS_SYSTEM_SKUS", "AKS_CONTROL_SKUS", "AKS_QUERY_SCOPE")
+    required = ("AKS_VERSION", "AKS_SYSTEM_SKUS", "AKS_CONTROL_SKUS", "AKS_QUERY_SCOPE")
     missing = [key for key in required if not value(key)]
     images = {arch: value("AKS_VM_PROBE_" + arch.upper()) for arch in ("x64", "arm64")
               if value("AKS_VM_PROBE_" + arch.upper())}
@@ -49,32 +47,14 @@ def settings(query, reviewer, env):
         missing.append("AKS_VM_PROBE_X64 or AKS_VM_PROBE_ARM64")
     if missing:
         raise ConfigurationError("Missing live settings: " + ", ".join(missing))
-    if value("AKS_VM_LIVE").lower() != "true":
-        raise ConfigurationError("Live allocation disabled by AKS_VM_LIVE")
     if board.guid(query) != guid("AKS_QUERY_SCOPE"):
         raise ConfigurationError("Live adoQueryId must match the KCL query")
     if value("CONFIGURED_BOARDS_REVIEWER_ID") and board.guid(reviewer) != guid("CONFIGURED_BOARDS_REVIEWER_ID"):
         raise ConfigurationError("Reviewer differs from AKS_VM_BOARDS_REVIEWER_ID")
-    scopes = {}
-    for entry in value("AKS_VM_ALLOWED_SCOPES").split():
-        sub, _, region = entry.partition(":")
-        try:
-            sub = board.guid(sub)
-        except ValueError as exc:
-            raise ConfigurationError("Invalid subscription in AKS_VM_ALLOWED_SCOPES") from exc
-        if not re.fullmatch("[a-z][a-z0-9]*", region):
-            raise ConfigurationError("Expected subscription:region in AKS_VM_ALLOWED_SCOPES")
-        scopes.setdefault(sub, []).append(region)
-    if not re.fullmatch("[1-9][0-9]{0,8}", value("AKS_VM_MAX_CORES")):
-        raise ConfigurationError("AKS_VM_MAX_CORES must be a positive integer")
-    if not re.fullmatch("[a-z0-9]{3,24}", value("AKS_VM_LOCK_ACCOUNT")):
-        raise ConfigurationError("Invalid AKS_VM_LOCK_ACCOUNT")
     for arch, image in images.items():
         if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}", image):
             raise ConfigurationError(f"Expected a pinned image for AKS_VM_PROBE_{arch.upper()}")
-    return dict(subscriptions=scopes, tenant=guid("AKS_VM_TENANT"),
-                adminGroup=guid("AKS_VM_ADMIN_GROUP"), maxCores=int(value("AKS_VM_MAX_CORES")),
-                lockAccount=value("AKS_VM_LOCK_ACCOUNT"), images=images,
+    return dict(images=images,
                 systems=value("AKS_SYSTEM_SKUS").split(), controls=value("AKS_CONTROL_SKUS").split(),
                 version=value("AKS_VERSION"))
 
@@ -111,30 +91,8 @@ def command(args, deadline, stdin=None, cleanup=False):
                 proc.wait()
 
 
-class Lease:
-    def __init__(self, policy):
-        self.id = str(uuid4())
-        self.account = policy["lockAccount"]
-        if not re.fullmatch("[a-z0-9]{3,24}", self.account):
-            raise ValueError("invalid lock account")
-        self.pending = False
-
-    def call(self, action):
-        flag = "--proposed-lease-id" if action == "acquire" else "--lease-id"
-        command(["az", "storage", "blob", "lease", action, "--account-name", self.account,
-                 "-c", "aks-sku-locks", "-b", "campaign", "--auth-mode", "login",
-                 flag, self.id, "--only-show-errors", "-o", "none"],
-                time.monotonic() + 60, cleanup=action != "acquire")
-
-    def __enter__(self):
-        self.call("acquire")  # Infinite lease survives loss of the worker.
-        return self
-
-    def __exit__(self, *exc):
-        if self.pending:
-            print("Cleanup uncertain: lease retained; reconcile before manual release.", flush=True)
-        else:
-            self.call("release")
+class CleanupPending(RuntimeError):
+    """Stop the entire campaign until both arms are reconciled."""
 
 
 def snapshot(item, reviewer, rev=None):
@@ -149,11 +107,11 @@ def snapshot(item, reviewer, rev=None):
 
 
 class Arm:
-    def __init__(self, role, plan, policy, directory, evidence, guard, lease):
-        self.role, self.guard, self.lease = role, guard, lease
+    def __init__(self, role, plan, policy, directory, evidence, guard):
+        self.role, self.guard = role, guard
         self.sub, self.region, self.size = plan["subscription"], plan["region"], plan[role]
         self.system, self.arch, self.version = plan["system"], plan["arch"], plan["version"]
-        self.admin_group, self.tenant = board.guid(policy["adminGroup"]), plan["tenant"]
+        self.tenant = plan["tenant"]
         if self.arch not in policy["images"]:
             raise ConfigurationError(f"Missing AKS_VM_PROBE_{self.arch.upper()}")
         self.image = policy["images"][self.arch]
@@ -190,7 +148,6 @@ class Arm:
     def cmd(self, *args, write=False, stdin=None):
         self.check()
         if write:
-            self.lease.call("renew")
             if not self.cleanup:
                 self.guard()
             self.check()
@@ -274,10 +231,10 @@ def rounds(arms, preflight, cutoff):
             raise RuntimeError("write outcome requires independent reconciliation")
 
 
-def family_run(item, reviewer, rev, request, family, policy, lease, evidence, cutoff):
+def family_run(item, reviewer, rev, request, family, policy, evidence, cutoff):
     sub = request["subscription"]
-    if sub not in policy["subscriptions"]:
-        raise ValueError("unapproved subscription")
+    if sub != board.ONBOARDING_SUBSCRIPTION:
+        raise ConfigurationError(f"Work item {item}: subscription mismatch")
     if "scheduledWindow" in request:
         end = datetime.fromisoformat(request["scheduledWindow"]["end"].replace("Z", "+00:00"))
         cutoff = min(cutoff, time.monotonic() + end.timestamp() - time.time())
@@ -297,25 +254,35 @@ def family_run(item, reviewer, rev, request, family, policy, lease, evidence, cu
         raise RuntimeError("unreconciled inventory")
     plan = live_plan.select(az, request, family, policy)
     with TemporaryDirectory() as directory:
-        arms = [Arm(role, plan, policy, directory, evidence, guard, lease)
+        arms = [Arm(role, plan, policy, directory, evidence, guard)
                 for role in ("target", "control")]
         for a in arms:
             a.record("plan", dict(item=item, revision=rev, plan=plan))
         print(json.dumps(dict(item=item, family=family, groups=[a.rg for a in arms],
                               region=plan["region"], target=plan["target"], control=plan["control"])),
               flush=True)
-        lease.pending = True
         try:
             rounds(arms, lambda: live_plan.recheck(az, request, plan), cutoff)
-        finally:
-            if all(a.closed and not a.uncertain for a in arms):
-                lease.pending = False
+        except ERRORS as exc:
+            if any(not a.closed or a.uncertain for a in arms):
+                raise CleanupPending("Reconcile both arms before restarting") from exc
+            raise
+
+
+def connection_tenant():
+    try:
+        tenant = command(["az", "account", "show", "--query", "tenantId",
+                          "--only-show-errors", "-o", "tsv"], time.monotonic() + 60)
+        return board.guid(tenant.strip())
+    except (ValueError, subprocess.CalledProcessError, TimeoutError) as exc:
+        raise ConfigurationError("Cannot determine tenant from the Azure service connection") from exc
 
 
 def run(query, reviewer):
     os.umask(0o077)
     os.environ["AZURE_EXTENSION_USE_DYNAMIC_INSTALL"] = "no"
     policy = settings(query, reviewer, os.environ)
+    policy["tenant"] = connection_tenant()
     reviewer = board.verify_reviewer(reviewer)
     for tool in ("kubectl", "kubelogin", "ssh-keygen"):
         if not shutil.which(tool):
@@ -327,26 +294,30 @@ def run(query, reviewer):
     print("##vso[task.setvariable variable=SkuEvidenceReady]true", flush=True)
     cutoff = time.monotonic() + 21 * 3600
     failed = False
-    with Lease(policy) as lease:
-        for row in board.inspect_query(query, reviewer)["items"]:
-            item = row["item"]
-            if row["status"] != "candidate":
-                print(json.dumps(row), flush=True)
-                failed |= row["status"] in ("blocked", "reconcile")
-                continue
-            rev, request = snapshot(item, reviewer)
-            for family in request["skuFamilies"]:
-                if STOP.is_set() or time.monotonic() >= cutoff:
-                    raise InterruptedError("campaign stopped")
-                try:
-                    family_run(item, reviewer, rev, request, family, policy, lease, evidence, cutoff)
-                except ConfigurationError:
+    rows = board.inspect_query(query, reviewer)["items"]
+    for row in rows:
+        if row.get("reason") == "SubscriptionMismatch":
+            raise ConfigurationError(f"Work item {row['item']}: subscription mismatch")
+    for row in rows:
+        item = row["item"]
+        if row["status"] != "candidate":
+            print(json.dumps(row), flush=True)
+            failed |= row["status"] in ("blocked", "reconcile")
+            continue
+        rev, request = snapshot(item, reviewer)
+        for family in request["skuFamilies"]:
+            if STOP.is_set() or time.monotonic() >= cutoff:
+                raise InterruptedError("campaign stopped")
+            try:
+                family_run(item, reviewer, rev, request, family, policy, evidence, cutoff)
+            except ConfigurationError:
+                raise
+            except ERRORS as exc:
+                failed = True
+                pending = isinstance(exc, CleanupPending)
+                print(json.dumps(dict(item=item, family=family, error=type(exc).__name__,
+                                      cleanupPending=pending)), flush=True)
+                if pending:
                     raise
-                except ERRORS as exc:
-                    failed = True
-                    print(json.dumps(dict(item=item, family=family, error=type(exc).__name__,
-                                          cleanupPending=lease.pending)), flush=True)
-                    if lease.pending:
-                        raise
     if failed or STOP.is_set():
         raise RuntimeError("campaign incomplete")

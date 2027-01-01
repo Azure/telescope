@@ -13,6 +13,7 @@ ORG = "https://dev.azure.com/msazure"
 WIT = ORG + "/CloudNativeCompute/_apis/wit"
 AUDIENCE = "499b84ac-1321-427f-aa17-267ca6975798"
 MARKER = "AKS-SKU-TEST"
+ONBOARDING_SUBSCRIPTION = "c0d4b923-b5ea-4f8f-9b56-5390a9bf2248"
 
 
 def guid(value):
@@ -234,6 +235,8 @@ def classify(item, comments, reviewer_id, now=None):
                      or editor["id"].lower() != reviewer_id))):
             return {"item": item_id, "status": "reconcile"}
     request, status = parse_test_block(fields.get("System.Description"), now)
+    if request["subscription"] != ONBOARDING_SUBSCRIPTION:
+        return {"item": item_id, "status": "blocked", "reason": "SubscriptionMismatch"}
     return {"item": item_id, "status": status, "due": request["dependencyDueDate"]}
 
 

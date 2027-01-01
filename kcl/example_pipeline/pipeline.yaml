@@ -60,14 +60,8 @@ jobs:
       AKS_VERSION: '1.35.0'
       AKS_SYSTEM_SKUS: Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5
       AKS_CONTROL_SKUS: Standard_D2s_v5 Standard_D4s_v5 Standard_D8s_v5 Standard_D16s_v5 Standard_D32s_v5 Standard_D64s_v5 Standard_D2as_v5 Standard_D4as_v5 Standard_D8as_v5 Standard_D16as_v5 Standard_D32as_v5 Standard_D64as_v5 Standard_D2ps_v5 Standard_D4ps_v5 Standard_D8ps_v5 Standard_D16ps_v5 Standard_D32ps_v5 Standard_D64ps_v5
-      AKS_VM_PROBE_X64: $(AKS_VM_PROBE_X64)
-      AKS_VM_PROBE_ARM64: $(AKS_VM_PROBE_ARM64)
-      AKS_VM_LIVE: $(AKS_VM_LIVE)
-      AKS_VM_ALLOWED_SCOPES: $(AKS_VM_ALLOWED_SCOPES)
-      AKS_VM_MAX_CORES: $(AKS_VM_MAX_CORES)
-      AKS_VM_ADMIN_GROUP: $(AKS_VM_ADMIN_GROUP)
-      AKS_VM_TENANT: $(AKS_VM_TENANT)
-      AKS_VM_LOCK_ACCOUNT: $(AKS_VM_LOCK_ACCOUNT)
+      AKS_VM_PROBE_X64: public.ecr.aws/docker/library/python@sha256:05a994d2344eb364cc186910f4fc8786a38215f39f00d0acc25bff33a08f4177
+      AKS_VM_PROBE_ARM64: public.ecr.aws/docker/library/python@sha256:c61cffc3bacb94ed026ff8b45d5114b7693dd0420baca0a1ace0e3d0ce9035fd
       AKS_SKU_EVIDENCE: $(Agent.TempDirectory)/sku-$(System.JobId)
       POST_NOTIFICATIONS: ${{ parameters.postBoardsNotifications }}
   - task: PublishPipelineArtifact@1

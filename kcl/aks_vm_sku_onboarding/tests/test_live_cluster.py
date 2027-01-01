@@ -15,7 +15,7 @@ class Arm:
     def __init__(self):
         run = uuid4()
         self.run = str(run)
-        self.sub, self.admin_group, self.tenant = (str(uuid4()) for _ in range(3))
+        self.sub, self.tenant = str(uuid4()), str(uuid4())
         self.rg = "sku-probe-" + self.run
         self.managed = self.rg + "-nodes"
         self.cluster = "probe-" + run.hex[:16]
@@ -30,8 +30,7 @@ class Arm:
         self.aks = dict(common, name=self.cluster, id=self.cluster_id, nodeResourceGroup=self.managed,
                         type="Microsoft.ContainerService/managedClusters", fqdn="test.azmk8s.io",
                         kubernetesVersion=self.version, enableRbac=True,
-                        aadProfile=dict(managed=True, tenantId=self.tenant, enableAzureRbac=False,
-                                        adminGroupObjectIDs=[self.admin_group]))
+                        aadProfile=dict(managed=True, tenantId=self.tenant, enableAzureRbac=True))
         self.pool = dict(common, name="system", id=self.cluster_id + "/agentPools/system",
                          mode="System", count=1, vmSize=self.system, enableAutoScaling=True,
                          minCount=1, maxCount=3, nodeImageVersion="image", osSku="Ubuntu",
@@ -104,6 +103,9 @@ class Lifecycle(unittest.TestCase):
         create = a.writes[1]
         self.assertEqual(create[create.index("--kubernetes-version") + 1], a.version)
         self.assertNotIn("--node-image-version", create)
+        self.assertIn("--enable-aad", create)
+        self.assertIn("--enable-azure-rbac", create)
+        self.assertNotIn("--aad-admin-group-object-ids", create)
         self.assertNotIn("--admin", next(c for c in a.calls if "get-credentials" in c))
         self.assertEqual(a.receipts["system-pool"]["nodeImageVersion"], "image")
         a.k.assert_called_once_with("get", "--raw=/readyz")
@@ -150,8 +152,10 @@ class Lifecycle(unittest.TestCase):
             close(a)
 
     def test_policy_and_pool_mismatch(self):
-        for change in (lambda a: a.aks["aadProfile"].update(enableAzureRbac=True),
-                       lambda a: a.aks["aadProfile"].update(adminGroupObjectIDs=[]),
+        for change in (lambda a: a.aks["aadProfile"].update(enableAzureRbac=False),
+                       lambda a: a.aks["aadProfile"].update(adminGroupObjectIDs=[str(uuid4())]),
+                       lambda a: a.aks["aadProfile"].update(managed=False),
+                       lambda a: a.aks["aadProfile"].update(tenantId=str(uuid4())),
                        lambda a: a.pool.update(count=0),
                        lambda a: a.pool.update(maxCount=4)):
             a = Arm()

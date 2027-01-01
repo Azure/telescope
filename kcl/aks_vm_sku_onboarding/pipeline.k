@@ -7,8 +7,9 @@ QUERY_ID = "e661f25c-8206-4470-81c5-b00eeb346635"
 KUBERNETES_VERSION = "1.35.0"
 SYSTEM_SKUS = "Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5"
 CONTROL_SKUS = " ".join(["Standard_D${n}${series}_v5" for series in ["s", "as", "ps"] for n in [2, 4, 8, 16, 32, 64]])
-PROBE_X64 = "$(AKS_VM_PROBE_X64)"
-PROBE_ARM64 = "$(AKS_VM_PROBE_ARM64)"
+# Linux manifests from the onboarding probe's Python OCI index.
+PROBE_X64 = "public.ecr.aws/docker/library/python@sha256:05a994d2344eb364cc186910f4fc8786a38215f39f00d0acc25bff33a08f4177"
+PROBE_ARM64 = "public.ecr.aws/docker/library/python@sha256:c61cffc3bacb94ed026ff8b45d5114b7693dd0420baca0a1ace0e3d0ce9035fd"
 
 output = ap.Pipeline {
     parameters = [
@@ -93,12 +94,6 @@ exec python3 -B kcl/aks_vm_sku_onboarding/scripts/cli.py "$operation" \\
                 AKS_CONTROL_SKUS = CONTROL_SKUS
                 AKS_VM_PROBE_X64 = PROBE_X64
                 AKS_VM_PROBE_ARM64 = PROBE_ARM64
-                AKS_VM_LIVE = "$(AKS_VM_LIVE)"
-                AKS_VM_ALLOWED_SCOPES = "$(AKS_VM_ALLOWED_SCOPES)"
-                AKS_VM_MAX_CORES = "$(AKS_VM_MAX_CORES)"
-                AKS_VM_ADMIN_GROUP = "$(AKS_VM_ADMIN_GROUP)"
-                AKS_VM_TENANT = "$(AKS_VM_TENANT)"
-                AKS_VM_LOCK_ACCOUNT = "$(AKS_VM_LOCK_ACCOUNT)"
                 AKS_SKU_EVIDENCE = "$(Agent.TempDirectory)/sku-$(System.JobId)"
                 POST_NOTIFICATIONS = "\${{ parameters.postBoardsNotifications }}"
             }
