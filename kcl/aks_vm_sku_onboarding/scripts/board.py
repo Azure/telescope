@@ -37,14 +37,30 @@ def unique_object(pairs):
     return result
 
 
+class BoardsError(ValueError):
+    """Safe CLI diagnostic without request URLs, response bodies or credentials."""
+
+
 def az_rest(url):
     command = [
         "az", "rest", "--method", "get", "--resource", AUDIENCE,
         "--url", url, "--only-show-errors", "-o", "json",
     ]
     env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no")
-    result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=True, env=env)
-    return json.loads(result.stdout, object_pairs_hook=unique_object)
+    operation = ("identity (msazure connectionData)" if "/connectionData?" in url else
+                 "saved query (use Shared Queries)" if "/wiql/" in url else "work item or comments")
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=True, env=env)
+        return json.loads(result.stdout, object_pairs_hook=unique_object)
+    except subprocess.CalledProcessError as exc:
+        code = re.search(r"\b(?:AADSTS\d+|TF\d+|VS\d+|401|403|404|429|Forbidden|Unauthorized)\b",
+                         exc.stderr or "", re.I)
+        reason = code.group().upper() if code else f"az rest exit {exc.returncode}"
+        raise BoardsError(f"Boards {operation} failed: {reason}. Check service connection access.") from None
+    except subprocess.TimeoutExpired:
+        raise BoardsError(f"Boards {operation} timed out") from None
+    except ValueError:
+        raise BoardsError(f"Boards {operation} returned invalid JSON") from None
 
 
 def parse_test_block(description, now=None):
@@ -137,8 +153,17 @@ def verify_reviewer(reviewer_id):
     if not isinstance(response, dict):
         raise ValueError("invalid identity response")
     actual = response.get("authenticatedUser")
-    if not isinstance(actual, dict) or guid(actual.get("id")) != reviewer_id:
-        raise ValueError("authenticated Boards identity does not match reviewer")
+    configured = os.environ.get("AKS_VM_BOARDS_READER_ID", "").strip()
+    if configured == "$(AKS_VM_BOARDS_READER_ID)":
+        configured = ""
+    try:
+        expected = guid(configured) if configured else reviewer_id
+        reader = guid(actual.get("id") if isinstance(actual, dict) else None)
+    except ValueError:
+        raise BoardsError("Invalid Boards reader identity or AKS_VM_BOARDS_READER_ID") from None
+    if reader != expected:
+        raise BoardsError("Boards identity mismatch: configure AKS_VM_BOARDS_READER_ID "
+                          "with the service connection's msazure Boards identity ID")
     return reviewer_id
 
 
@@ -259,6 +284,8 @@ def inspect_query(query_id, reviewer_id):
         try:
             item, comments = item_snapshot(item_id)
             results.append(classify(item, comments, reviewer_id))
+        except BoardsError as exc:
+            results.append({"item": item_id, "status": "blocked", "reason": str(exc)})
         except (ValueError, subprocess.SubprocessError) as exc:
             # Do not log request content or subprocess output.
             results.append({"item": item_id, "status": "blocked", "reason": type(exc).__name__})

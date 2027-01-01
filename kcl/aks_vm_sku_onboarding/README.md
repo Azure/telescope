@@ -12,10 +12,13 @@ and job duration must be reviewed before deployment.
 The pipeline uses `Azure-for-Telescope-internal` and the `AKS-Telescope-Airlock`
 pool. Set `boardsReviewerId` explicitly or configure the
 `AKS_VM_BOARDS_REVIEWER_ID` pipeline variable for scheduled runs. The reviewer
-UUID is not a credential: the service connection must be authorized for ADO
-and authenticate as that reviewer. This identity requirement and the source
-skill's ordinary-user Kubernetes authentication must be resolved before
-enabling live tests.
+UUID filters work-item assignees; it is not a credential. By default the
+authenticated Boards reader must match that reviewer. For a separate service
+principal, set protected, non-queue-time `AKS_VM_BOARDS_READER_ID` to its
+**msazure Azure DevOps identity ID** (`connectionData.authenticatedUser.id`),
+not its Entra client ID. The principal needs access to msazure, the shared
+query, work items and comments in CloudNativeCompute. Copy personal queries
+to Shared Queries, replace `@Me` with the intended assignee and use the new ID.
 
 The read-only `inspect-query` operation executes the saved query, reads each
 item and comment history, and returns candidate, blocked or skipped statuses.

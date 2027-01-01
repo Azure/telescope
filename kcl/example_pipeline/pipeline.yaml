@@ -55,6 +55,7 @@ jobs:
       ADO_QUERY_ID: ${{ parameters.adoQueryId }}
       BOARDS_REVIEWER_ID: ${{ parameters.boardsReviewerId }}
       CONFIGURED_BOARDS_REVIEWER_ID: $(AKS_VM_BOARDS_REVIEWER_ID)
+      AKS_VM_BOARDS_READER_ID: $(AKS_VM_BOARDS_READER_ID)
       DRY_RUN: ${{ parameters.dryRun }}
       AKS_VERSION: '1.35.0'
       AKS_SYSTEM_SKUS: Standard_D4s_v5 Standard_D4as_v5 Standard_D4ps_v5

@@ -2,7 +2,7 @@ import argparse
 import json
 from pathlib import Path
 
-from board import discover, inspect_item, inspect_query, unique_object
+from board import BoardsError, discover, inspect_item, inspect_query, unique_object
 from report import from_dict, prepare_comment
 
 
@@ -43,6 +43,8 @@ def main():
             campaign.run(args.query_id, args.reviewer_id)
         except campaign.ConfigurationError as exc:
             parser.exit(1, f"Live campaign configuration: {exc}\n")
+        except BoardsError as exc:
+            parser.exit(1, f"{exc}\n")
         except campaign.ERRORS as exc:
             parser.exit(1, f"Live campaign stopped: {type(exc).__name__}\n")
     elif args.command == "inspect-query":
@@ -61,4 +63,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BoardsError as exc:
+        raise SystemExit(str(exc)) from None

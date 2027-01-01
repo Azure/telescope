@@ -160,6 +160,22 @@ class IntakeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 board.item_snapshot(17)
 
+    def test_boards_error_hides_response(self):
+        error = subprocess.CalledProcessError(1, "az", stderr="Forbidden: TF400813 private detail")
+        with patch.object(subprocess, "run", side_effect=error):
+            with self.assertRaisesRegex(board.BoardsError, "connectionData.*FORBIDDEN") as caught:
+                board.verify_reviewer(ident(2))
+            self.assertNotIn("private detail", str(caught.exception))
+
+    def test_pinned_reader_keeps_human_reviewer(self):
+        with patch.dict(board.os.environ, AKS_VM_BOARDS_READER_ID=ident(3)), \
+                patch.object(board, "az_rest", return_value={"authenticatedUser": {"id": ident(3)}}) as rest:
+            self.assertEqual(board.verify_reviewer(ident(2)), ident(2))
+            rest.return_value = {"authenticatedUser": {"id": ident(2)}}
+            with self.assertRaises(board.BoardsError):
+                board.verify_reviewer(ident(2))
+
+    @patch.dict(board.os.environ, AKS_VM_BOARDS_READER_ID="$(AKS_VM_BOARDS_READER_ID)")
     def test_authenticated_reviewer_mismatch_blocks(self):
         with patch.object(board, "az_rest", return_value={"authenticatedUser": {"id": ident(3)}}):
             with self.assertRaises(ValueError):
