@@ -86,6 +86,17 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse(any(r > 1 or p == "scale_50" for _, r, p in self.calls))
         self.assertEqual(c.live_cluster.close.call_count, 2)
 
+    def test_cleanup_does_not_hide_preflight_failure(self):
+        c.live_plan.recheck.side_effect = c.live_plan.PlanError("control quota")
+        c.live_cluster.close.side_effect = RuntimeError("unconfirmed")
+        with self.assertRaises(c.CleanupPending):
+            self.family()
+        first = next(c.json.loads(call.args[0]) for call in c.print.call_args_list
+                     if '"phase": "preflight"' in call.args[0])
+        self.assertEqual((first["round"], first["reason"]), (1, "control quota"))
+        self.assertFalse(self.calls)
+        self.assertEqual(c.live_cluster.close.call_count, 2)
+
     def test_failed_cleanup_stops_before_second_family(self):
         c.live_cluster.close.side_effect = RuntimeError("unconfirmed")
         with self.assertRaises(c.CleanupPending):

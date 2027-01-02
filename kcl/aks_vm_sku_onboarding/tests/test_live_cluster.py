@@ -188,6 +188,23 @@ class Lifecycle(unittest.TestCase):
         close(a)
         self.assertEqual(len(a.writes), 2)
 
+    def test_disappearance_between_reads_requires_two_new_proofs(self):
+        a = self.a
+        deploy(a)
+        original = a.az
+        stale = [True]
+
+        def read(*args, **kwargs):
+            if args == ("group", "exists", "-n", a.rg) and getattr(a, "_deleting", False) and stale:
+                return stale.pop()
+            return original(*args, **kwargs)
+
+        a.az = read
+        close(a)
+        self.assertEqual(a.sleep.call_count, 2)
+        self.assertEqual(len(a.receipts["absence"]), 2)
+        self.assertEqual(len(a.writes), 3)
+
     def test_not_found_must_match_group(self):
         for error in ("Forbidden", "ResourceGroupNotFound",
                       "(ResourceGroupNotFound) Resource group 'other' could not be found."):

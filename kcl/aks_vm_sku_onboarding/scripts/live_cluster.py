@@ -252,9 +252,9 @@ def _inventory(a, cluster):
 def _presence(a, name):
     exists = a.az("group", "exists", "-n", name)
     _require(type(exists) is bool, "ambiguous group existence")
-    if exists:
-        return _group(a, name)
     try:
+        if exists:
+            return _group(a, name)
         a.az("group", "show", "-n", name)
     except subprocess.CalledProcessError as exc:
         error = exc.stderr or ""
@@ -262,6 +262,11 @@ def _presence(a, name):
                         + re.escape(name) + r"['\"] could not be found\."
                         + r"(?:\s+Code: ResourceGroupNotFound\s+Message: Resource group ['\"]"
                         + re.escape(name) + r"['\"] could not be found\.)?", error.strip(), re.I):
+            if exists:
+                # Deletion completed between reads. This is not an absence proof.
+                if getattr(a, "_deleting", False):
+                    return "Deleting"
+                raise RuntimeError("group disappeared before deletion") from exc
             return None
     raise RuntimeError("unconfirmed group absence")
 

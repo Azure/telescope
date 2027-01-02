@@ -8,9 +8,13 @@ import quota
 import sku
 
 
+class PlanError(ValueError):
+    """Planner diagnostics containing only fixed labels and numeric counts."""
+
+
 def _require(ok, message):
     if not ok:
-        raise ValueError(message)
+        raise PlanError(message)
 
 
 def _rows(value, label):
@@ -112,13 +116,15 @@ def _usage(az, region):
     return readings
 
 
-def _regional(az, request, family, region, policy):
+def _regional(az, request, family, region, policy, *, pinned=False):
     if not _supported(az, region, policy["version"]):
+        _require(not pinned, "AKS patch no longer available")
         return None
     approved = set(policy["systems"] + policy["controls"])
     catalog = _catalog(az, region, approved, family)
     targets = sku.derive_target_candidates(family, catalog.values())
     if not targets:
+        _require(not pinned, "target no longer available")
         print(f"{region}: no unrestricted eligible target size for {family}", flush=True)
         return None
     _require(len({(r["arch"], r["quotaFamily"]) for r in targets}) == 1,
@@ -127,6 +133,7 @@ def _regional(az, request, family, region, policy):
     _require(sum(r["vcpus"] == target["vcpus"] for r in targets) == 1,
              "ambiguous smallest target")
     if target["vcpus"] * 50 > request["maxAvailableQuota"]:
+        _require(not pinned, "target exceeds item quota")
         return None
     systems = [catalog[n] for n in policy["systems"] if n in catalog
                and n.lower() != target["name"].lower() and not n.lower().startswith("standard_b")
@@ -137,11 +144,19 @@ def _regional(az, request, family, region, policy):
                 and catalog[n]["vcpus"] == target["vcpus"]
                 and catalog[n]["arch"] == target["arch"]]
     if not systems or not controls:
+        _require(not pinned, "system or control no longer eligible")
         return None
     usage = _usage(az, region)
     for system in systems:
         for control in controls:
             fit = quota.evaluate(target, system, control, request["maxAvailableQuota"], usage)
+            if pinned and not fit["fits"]:
+                for label, key in (("regional", "cores"), ("target", target["quotaFamily"]),
+                                   ("control", control["quotaFamily"]), ("system", system["quotaFamily"])):
+                    row = fit["readings"][key]
+                    if row["deficit"]:
+                        raise PlanError(f"{label} quota: used={row['used']} limit={row['limit']} "
+                                        f"required={row['additional']} deficit={row['deficit']}")
             if fit["fits"]:
                 return dict(region=region, target=target["name"], system=system["name"],
                             control=control["name"], arch=target["arch"], family=family,
@@ -182,6 +197,6 @@ def recheck(az, request, plan):
     pinned = dict(systems=[plan["system"]],
                   controls=[plan["control"]], tenant=plan["tenant"],
                   version=plan["version"])
-    fresh = _regional(az, request, plan["family"], plan["region"], pinned)
+    fresh = _regional(az, request, plan["family"], plan["region"], pinned, pinned=True)
     _require(fresh == plan, "pinned plan changed or insufficient quota")
     return True

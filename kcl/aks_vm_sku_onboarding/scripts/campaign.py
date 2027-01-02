@@ -198,7 +198,13 @@ def both(arms, phase, end, cleanup=False):
             if f.exception() is not None:
                 abort.set()
                 errors.append(f.exception())
-                a.record("failed-" + phase, type(f.exception()).__name__)
+                error = f.exception()
+                cause = error.__cause__ or error
+                detail = dict(error=type(error).__name__, cause=type(cause).__name__)
+                if isinstance(cause, subprocess.CalledProcessError):
+                    detail["exit"] = cause.returncode
+                print(json.dumps(dict(role=a.role, round=a.round, phase=phase, **detail)), flush=True)
+                a.record("failed-" + phase, detail)
             else:
                 print(json.dumps(dict(role=a.role, round=a.round, phase=phase,
                                       result=f.result())), flush=True)
@@ -215,9 +221,19 @@ def rounds(arms, preflight, cutoff):
             end = min(cutoff, time.monotonic() + 4 * 3600)
             if STOP.is_set() or time.monotonic() >= end:
                 raise InterruptedError("campaign stopped")
-            preflight()
             for a in arms:
                 a.round = number
+            try:
+                preflight()
+            except ERRORS as exc:
+                detail = dict(round=number, phase="preflight", error=type(exc).__name__)
+                if isinstance(exc, live_plan.PlanError):
+                    detail["reason"] = str(exc)
+                print(json.dumps(detail), flush=True)
+                for a in arms:
+                    a.record("failed-preflight", detail)
+                raise
+            for a in arms:
                 a.probe_index = 0
                 a.probe_ns = "sku-probe-" + a.run
                 a.probe_ns_uid = a.probe_vmss = None
